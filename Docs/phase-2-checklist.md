@@ -42,7 +42,7 @@ Start: `npm start`, open http://127.0.0.1:4310/, press **Run Check** once. Expec
 - [x] Environment and configuration audit: no secrets or service address in tracked files; findings fixed
 - [x] Code review: 8 findings, all fixed; 3 further bugs found by tests, all fixed
 - [x] Dependency scan: not applicable, no dependencies added
-- [ ] Commit and pull request; merge waits for creator approval
+- [x] Commit and pull request opened; merge waits for creator approval
 
 ## Automated evidence (2026-12-22)
 
