@@ -1,0 +1,19 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Local data (CRM snapshot and review decisions)
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Personal preparation notes and local tooling
+Assessment Rubric.md
+.claude/
+
+# Build and runtime output
+node_modules/
+__pycache__/
+*.log
