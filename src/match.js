@@ -49,16 +49,19 @@ function corroboration(account, listing, contacts) {
 }
 
 /** Candidates for one listing. An address match outranks any name-only resemblance. */
-function candidatesFor(listing, facilities) {
+function candidatesFor(listing, facilities, claimed = new Set()) {
   const byAddress = facilities.filter(a => sameAddress(a, listing));
   if (byAddress.length) return { how: 'address', accounts: byAddress };
-  const byName = facilities.filter(a => similarNameNearby(a, listing));
+  const byName = facilities.filter(a => !claimed.has(a.account_id) && similarNameNearby(a, listing));
   return { how: byName.length ? 'name' : 'none', accounts: byName };
 }
 
 /* ---------- planned operations (displayed now, executed only in Phase 3 after approval) ---------- */
 
 const patch = (account, fields, text) => ({ method: 'PATCH', account, fields, text });
+// The write step must add this line to the note already on the record, never replace it.
+const addNote = (account, line, text) => ({ method: 'PATCH', account, fields: {}, appendNote: line, text });
+const hasNote = (account, line) => String(account.note ?? '').includes(line);
 
 function createOps(listing, operatorId) {
   return [{
@@ -72,11 +75,11 @@ function createOps(listing, operatorId) {
 }
 
 function createEffect(listing, operatorId) {
-  return { ops: createOps(listing, operatorId), keeps: 'Before creating, the CRM is checked again for this facility, so a retry cannot create a second account.' };
+  return { ops: createOps(listing, operatorId), keeps: 'CRM writes are not built yet. That step must look for this facility again before creating it, so a retry cannot create a second account.' };
 }
 
 /** Bring one existing record in line with its listing, following the ownership-change SOP. */
-function correctionEffect(account, listing, operatorId, { updateAddress = false } = {}) {
+function correctionEffect(account, listing, operatorId, { updateAddress = false, keepAddress = false } = {}) {
   const changes = {};
   const texts = [];
   if (nameKey(account.name) !== nameKey(listing.name)) {
@@ -87,7 +90,7 @@ function correctionEffect(account, listing, operatorId, { updateAddress = false 
     changes.billing_street = listing.street;
     texts.push(`street "${account.billing_street}" becomes "${listing.street}"`);
   }
-  if (N.zip(account.billing_zip) !== listing.zip) {
+  if (!keepAddress && N.zip(account.billing_zip) !== listing.zip) {
     changes.billing_zip = listing.zip;
     texts.push(`ZIP ${account.billing_zip} becomes ${listing.zip}`);
   }
@@ -134,7 +137,9 @@ function survivorEffect(survivor, group, listing, operatorId) {
       ...losers.map(a => patch(a.account_id, { duplicate_of_account: target, status: 'Inactive' },
         `On ${short(a)}, set duplicate_of_account to ${target === '<new>' ? "the new account's ID" : short(survivor)} and status to Inactive.`)),
     ],
-    keeps: `${short(survivor)} survives. Nothing is deleted or merged.`,
+    keeps: target === '<new>'
+      ? `The new account becomes the surviving record. ${short(survivor)} is kept for its billing history. Nothing is deleted or merged.`
+      : `${short(survivor)} survives. Nothing is deleted or merged.`,
   };
 }
 
@@ -146,7 +151,7 @@ function proposal(p) {
   const accountIds = [...p.accountIds].sort();
   const identity = `${p.listing ?? ''}|${accountIds.join(',')}`;
   // Only what would actually be written decides whether a proposal is "materially different".
-  const writes = Object.keys(p.effects).sort().map(key => [key, p.effects[key].ops.map(o => [o.method, o.account, o.fields])]);
+  const writes = Object.keys(p.effects).sort().map(key => [key, p.effects[key].ops.map(o => [o.method, o.account, o.fields, o.appendNote ?? ''])]);
   return { ...p, accountIds, identity, fingerprint: hash([identity, writes]) };
 }
 
@@ -191,14 +196,22 @@ function singleMatch(listing, account, how, context) {
 
   if (how === 'name') {
     // Confirmed by phone or contact. A billing address may be a mailing box, so record the street instead of replacing it.
-    const note = `Website street address: ${listing.street}, ${listing.city}, ${listing.state} ${listing.zip}. Billing address left unchanged.`;
-    const effect = parentWrong ? correctionEffect(account, listing, operatorId) : { ops: [], keeps: '' };
-    effect.ops.push(patch(account.account_id, { note }, `On ${short(account)}, add a note with the website street address.`));
-    effect.keeps = `The billing address "${account.billing_street}" is not overwritten.`;
+    const line = `Website street address: ${listing.street}, ${listing.city}, ${listing.state} ${listing.zip}. Billing address left unchanged.`;
+    const effect = parentWrong ? correctionEffect(account, listing, operatorId, { keepAddress: true }) : { ops: [], keeps: '' };
+    const preserve = Boolean(effect.check?.preserve);
+    // A preserved record is left as it is; the new account already carries the website address.
+    if (!preserve) {
+      if (!hasNote(account, line)) effect.ops.push(addNote(account.account_id, line, `On ${short(account)}, add a note with the website street address.`));
+      effect.keeps = `The billing address "${account.billing_street}" is not overwritten.`;
+    }
+    if (!effect.ops.length) return null;
     return proposal({
-      ...base, type: 'address', strength: 'review',
-      why: 'Same facility by phone or contact, but the CRM address differs from the website.',
-      change: 'Add a note with the website address; keep the billing address', evidence: ev, choices: null, effects: { default: effect },
+      ...base, strength: 'review', evidence: ev, choices: null, effects: { default: effect },
+      type: !parentWrong ? 'address' : account.parent_id ? 'parent' : 'noparent',
+      why: parentWrong ? `Same facility by phone or contact, but the CRM parent is ${parentLabel(account)} and the address differs.`
+        : 'Same facility by phone or contact, but the CRM address differs from the website.',
+      change: preserve ? 'Create a new record under Bellhaven and link the old one to it'
+        : parentWrong ? `Set parent to ${OPERATOR} and note the website address` : 'Add a note with the website address; keep the billing address',
     });
   }
 
@@ -250,6 +263,28 @@ function duplicateGroup(listing, group, context) {
   });
 }
 
+/** Several records with a similar name at other addresses. They are not duplicates of each other. */
+function whichRecord(listing, group, context) {
+  const { operatorId } = context;
+  return proposal({
+    type: 'multi', strength: 'review', listing: listing.slug, accountIds: group.map(a => a.account_id), title: listing.name,
+    why: `${group.length} records in this city have a similar name, but none is at the website address.`,
+    change: 'Choose: it is one of these records, or the facility is missing from the CRM',
+    evidence: [
+      ...group.map(a => ['warn', `${short(a)}: ${a.billing_street}, ${parentLabel(a, 'no parent')}`]),
+      ['bad', 'No single record is confirmed by phone or administrator contact'],
+    ],
+    choices: { label: 'Which record is this facility?', defaultKey: null, options: [
+      ...group.map(a => ({ key: a.account_id, label: a.name, detail: `${a.billing_street} · ${parentLabel(a, 'No parent')}` })),
+      { key: 'none', label: 'None of these', detail: 'Treat the listing as missing from the CRM' },
+    ] },
+    effects: {
+      ...Object.fromEntries(group.map(a => [a.account_id, correctionEffect(a, listing, operatorId, { updateAddress: true })])),
+      none: createEffect(listing, operatorId),
+    },
+  });
+}
+
 function missingRecord(listing, facilities, context) {
   const namesakes = facilities.filter(a => N.nameSimilarity(a.name, listing.name) === 1).slice(0, 3);
   return proposal({
@@ -277,8 +312,7 @@ function notListed(account, listings) {
     ],
     choices: null,
     effects: { default: {
-      ops: account.note === NOT_LISTED_NOTE ? [] : [patch(account.account_id, { note: account.note ? `${account.note}\n${NOT_LISTED_NOTE}` : NOT_LISTED_NOTE },
-        `On ${short(account)}, add the note "${NOT_LISTED_NOTE}"`)],
+      ops: hasNote(account, NOT_LISTED_NOTE) ? [] : [addNote(account.account_id, NOT_LISTED_NOTE, `On ${short(account)}, add the note "${NOT_LISTED_NOTE}"`)],
       keeps: 'Parent and status stay the same. No new owner is assumed.',
     } },
   });
@@ -300,10 +334,16 @@ function analyse({ listings, accounts, contacts = [] }) {
 
   const proposals = [];
   const matches = new Map(); // account_id -> { listing, level }
+  const claimed = new Set(open.filter(a => listings.some(l => sameAddress(a, l))).map(a => a.account_id));
   const communities = listings.map(listing => {
-    const { how, accounts: found } = candidatesFor(listing, open);
+    let { how, accounts: found } = candidatesFor(listing, open, claimed);
+    if (how === 'name' && found.length > 1) {
+      const confirmed = found.filter(a => corroboration(a, listing, contacts).length);
+      if (confirmed.length === 1) found = confirmed;
+    }
     const result = found.length === 0 ? missingRecord(listing, facilities, context)
       : found.length === 1 ? singleMatch(listing, found[0], how, context)
+      : how === 'name' ? whichRecord(listing, found, context)
       : duplicateGroup(listing, found, context);
     if (result) proposals.push(result);
     const certain = found.length === 1 && result?.type !== 'multi';

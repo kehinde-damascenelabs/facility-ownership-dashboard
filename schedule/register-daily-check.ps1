@@ -8,7 +8,7 @@ $node = (Get-Command node -ErrorAction Stop).Source
 
 $action = New-ScheduledTaskAction -Execute $node -Argument '--env-file=.env src/run-check.js' -WorkingDirectory $project
 $trigger = New-ScheduledTaskTrigger -Daily -At '6:00AM'
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 $settings.Enabled = $false
 
 Register-ScheduledTask -TaskName 'Bellhaven ownership check' -Action $action -Trigger $trigger -Settings $settings `

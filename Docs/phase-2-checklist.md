@@ -38,8 +38,15 @@ Start: `npm start`, open http://127.0.0.1:4310/, press **Run Check** once. Expec
 
 ## Post-implementation workflow
 
-- [ ] Unit tests written and passing
-- [ ] Environment and configuration audit
-- [ ] Code review; Critical and Medium findings fixed
-- [ ] Dependency scan: not applicable, no dependencies added
+- [x] Unit tests written and passing: 165 of 165 (`npm test`)
+- [x] Environment and configuration audit: no secrets or service address in tracked files; findings fixed
+- [x] Code review: 8 findings, all fixed; 3 further bugs found by tests, all fixed
+- [x] Dependency scan: not applicable, no dependencies added
 - [ ] Commit and pull request; merge waits for creator approval
+
+## Automated evidence (2026-12-22)
+
+- Real website and CRM, GET only: 35 communities, 115 facility accounts, 22 proposals.
+- A repeat run added 0 proposals.
+- Approve, reject and survivor choice, then another run: all three stayed decided, then were moved back to pending.
+- Not yet checked: W15 (network disconnected) and W16 (CRM browser) are creator steps. The schedule script has not been run.

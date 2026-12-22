@@ -89,10 +89,10 @@ function queue() {
   h += `<div class="scroll"><table><thead><tr><th>Facility</th><th>Finding</th><th>${ui.view === 'pending' ? 'Why it was flagged' : 'Decided'}</th><th>Proposed change</th><th>${last}</th><th></th></tr></thead><tbody>`;
   h += rows.map(p => {
     const chosen = chosenLabel(p);
-    const end = ui.view === 'approved' ? `${pill(['Not sent to CRM', ''])}<div class="sub">Saved on this computer only</div>`
+    const end = ui.view === 'approved' ? `${pill(['Not sent to CRM', ''])}<div class="sub">${p.outdated ? 'Out of date: the data has changed since you approved' : 'Saved on this computer only'}</div>`
       : ui.view === 'rejected' ? `${esc(p.note || 'None given')}<div class="sub">Returns only if the proposed change differs</div>`
         : pill(STRENGTH[p.strength]);
-    return `<tr class="click" data-open="${p.fingerprint}"><td><strong>${esc(p.title)}</strong>${p.reopened && p.status === 'pending' ? '<div><span class="pill multi">Changed since rejected</span></div>' : ''}</td>
+    return `<tr class="click" data-open="${p.fingerprint}"><td><strong>${esc(p.title)}</strong>${p.reopened && p.status === 'pending' ? '<div><span class="pill multi">Changed since your last decision</span></div>' : ''}</td>
       <td>${pill(TYPES[p.type])}</td><td>${esc(ui.view === 'pending' ? p.why : when(p.decidedAt))}</td>
       <td>${esc(p.change)}${chosen ? `<div class="sub">Chosen: ${esc(chosen.label)} ${chosen.key === 'none' ? '' : esc(tail(chosen.key))}</div>` : ''}</td>
       <td>${end}</td><td><button data-open="${p.fingerprint}">${ui.view === 'pending' ? 'Review' : 'View'}</button></td></tr>`;
@@ -199,10 +199,11 @@ function detail() {
 
   return `<div class="toolbar"><button data-act="back">← Back</button><span class="push"></span>
       <button data-open="${list[i - 1]?.fingerprint ?? ''}" ${i > 0 ? '' : 'disabled'}>Previous</button><span class="sub">${i + 1} of ${list.length}</span><button data-open="${list[i + 1]?.fingerprint ?? ''}" ${i < list.length - 1 ? '' : 'disabled'}>Next</button></div>
-    <h2>${esc(p.title)} ${pill(TYPES[p.type])} ${pill(STRENGTH[p.strength])}</h2><p>${esc(p.why)}${p.reopened ? ' <span class="pill multi">Changed since rejected</span>' : ''}</p>
+    <h2>${esc(p.title)} ${pill(TYPES[p.type])} ${pill(STRENGTH[p.strength])}</h2><p>${esc(p.why)}${p.reopened ? ' <span class="pill multi">Changed since your last decision</span>' : ''}</p>
     ${chooser}${compareTable(ids, p.listing, p.type === 'dup' ? { survivor: pick, locked, fingerprint: p.fingerprint } : {})}
     <div class="grid2"><div class="card"><h3>Matching evidence</h3><ul class="ev">${p.evidence.map(([k, t]) => `<li>${icon[k]}<span>${esc(t)}</span></li>`).join('')}</ul></div>
     <div class="card"><h3>If you approve</h3>${effectPanel(effect)}</div></div>
+    ${p.outdated && locked ? '<div class="banner bad spaced">Out of date: the website or CRM has changed since this decision, so the comparison above may not match it.</div>' : ''}
     <div class="actions sticky">${actions}</div>`;
 }
 
@@ -228,11 +229,11 @@ function compareView() {
 
 /* ---------- data tabs ---------- */
 const comStatus = c => {
-  const mine = data.proposals.filter(p => p.listing === c.slug);
+  const mine = data.proposals.filter(p => p.listing === c.slug && !p.outdated);
   if (c.status === 'matched' || !mine.length || mine.some(p => p.status === 'pending')) return c.status;
   return mine.some(p => p.status === 'approved') ? 'approved' : 'rejected';
 };
-const approvedNote = a => byStatus('approved').some(p => p.accountIds.includes(a.account_id)) ? '<div class="sub">Change approved, not sent</div>' : '';
+const approvedNote = a => byStatus('approved').some(p => !p.outdated && p.accountIds.includes(a.account_id)) ? '<div class="sub">Change approved, not sent</div>' : '';
 const stale = () => (isRunning() || data.lastRun?.status === 'failed') && data.lastSuccess ? ` · from the last successful run, ${when(data.lastSuccess.finishedAt)}` : '';
 
 function crmTab() {

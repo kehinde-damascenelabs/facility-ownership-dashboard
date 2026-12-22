@@ -25,7 +25,7 @@ const words = value => String(value ?? '')
 
 function street(value) {
   // A suite or unit number does not identify a different building.
-  const withoutUnit = String(value ?? '').replace(/(,?\s+(suite|ste|unit)\b|,?\s*#)\s*[\w-]+\s*$/i, '');
+  const withoutUnit = String(value ?? '').replace(/(,?\s+(suite|ste|unit)\b\.?|,?\s*#)\s*[\w-]+\s*$/i, '');
   return words(withoutUnit).map(w => STREET_WORDS[w] ?? w).join(' ');
 }
 

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), run_
 CREATE TABLE IF NOT EXISTS proposals (
   fingerprint TEXT PRIMARY KEY, identity TEXT NOT NULL, data TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','superseded')),
-  reopened INTEGER NOT NULL DEFAULT 0, choice TEXT, note TEXT, decided_at TEXT
+  reopened INTEGER NOT NULL DEFAULT 0, choice TEXT, note TEXT, decided_at TEXT, current INTEGER NOT NULL DEFAULT 1
 );`;
 
 // A run left "running" for this long was interrupted.
@@ -23,6 +23,10 @@ function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // Databases created before "current" was tracked.
+  if (!db.prepare('PRAGMA table_info(proposals)').all().some(c => c.name === 'current')) {
+    db.exec('ALTER TABLE proposals ADD COLUMN current INTEGER NOT NULL DEFAULT 1');
+  }
 
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
@@ -52,16 +56,18 @@ function openDb(file) {
   /** Saves a successful run. Decisions are never altered here. */
   const finishRun = (id, snapshot, proposals) => transaction(() => {
     const before = new Map(db.prepare('SELECT fingerprint, status FROM proposals').all().map(r => [r.fingerprint, r.status]));
-    const rejected = new Set(db.prepare("SELECT identity FROM proposals WHERE status = 'rejected'").all().map(r => r.identity));
+    const decided = new Set(db.prepare("SELECT identity FROM proposals WHERE status IN ('approved','rejected')").all().map(r => r.identity));
+    db.exec('UPDATE proposals SET current = 0');
     let added = 0;
     for (const p of proposals) {
       if (!before.has(p.fingerprint)) {
         db.prepare("INSERT INTO proposals (fingerprint, identity, data, status, reopened) VALUES (?, ?, ?, 'pending', ?)")
-          .run(p.fingerprint, p.identity, JSON.stringify(p), rejected.has(p.identity) ? 1 : 0);
+          .run(p.fingerprint, p.identity, JSON.stringify(p), decided.has(p.identity) ? 1 : 0);
         added++;
       } else {
-        db.prepare("UPDATE proposals SET data = ?, status = CASE status WHEN 'superseded' THEN 'pending' ELSE status END WHERE fingerprint = ?")
-          .run(JSON.stringify(p), p.fingerprint);
+        const returning = before.get(p.fingerprint) === 'superseded';
+        db.prepare("UPDATE proposals SET data = ?, current = 1, status = CASE status WHEN 'superseded' THEN 'pending' ELSE status END, reopened = MAX(reopened, ?) WHERE fingerprint = ?")
+          .run(JSON.stringify(p), returning && decided.has(p.identity) ? 1 : 0, p.fingerprint);
       }
     }
     const current = new Set(proposals.map(p => p.fingerprint));
@@ -78,13 +84,13 @@ function openDb(file) {
   });
 
   const listProposals = () => db.prepare("SELECT * FROM proposals WHERE status <> 'superseded' ORDER BY rowid").all()
-    .map(r => ({ ...JSON.parse(r.data), status: r.status, reopened: Boolean(r.reopened), choice: r.choice, note: r.note, decidedAt: r.decided_at }));
+    .map(r => ({ ...JSON.parse(r.data), status: r.status, outdated: !r.current, reopened: Boolean(r.reopened), choice: r.choice, note: r.note, decidedAt: r.decided_at }));
 
   /** Records a local decision. Nothing here talks to the CRM. */
   function decide(fingerprint, decision, { choice = null, note = '' } = {}) {
     if (!['approved', 'rejected', 'pending'].includes(decision)) throw new Error('Unknown decision');
     return transaction(() => {
-      const row = db.prepare('SELECT data, status FROM proposals WHERE fingerprint = ?').get(fingerprint);
+      const row = db.prepare('SELECT data, status, current FROM proposals WHERE fingerprint = ?').get(fingerprint);
       if (!row || row.status === 'superseded') throw new Error('This proposal is no longer current. Reload the page.');
       if (decision !== 'pending' && row.status !== 'pending') throw new Error('This proposal was already decided. Reload the page.');
       const data = JSON.parse(row.data);
@@ -94,7 +100,8 @@ function openDb(file) {
         if (!data.choices.options.some(o => o.key === chosen)) throw new Error('Choose a record before approving');
       }
       db.prepare('UPDATE proposals SET status = ?, choice = ?, note = ?, decided_at = ? WHERE fingerprint = ?')
-        .run(decision, chosen, decision === 'rejected' ? String(note).slice(0, 500) : null,
+        // Withdrawing a decision on out-of-date data must not put the old change back up for approval.
+        .run(decision === 'pending' && !row.current ? 'superseded' : decision, chosen, decision === 'rejected' ? String(note).slice(0, 500) : null,
           decision === 'pending' ? null : new Date().toISOString(), fingerprint);
     });
   }
@@ -102,8 +109,12 @@ function openDb(file) {
   function state() {
     const run = row => row && { id: row.id, startedAt: row.started_at, finishedAt: row.finished_at, status: row.status, message: row.message, summary: row.summary ? JSON.parse(row.summary) : null };
     const snapshot = db.prepare('SELECT data FROM snapshot WHERE id = 1').get();
+    const lastRun = run(db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 1').get()) ?? null;
+    if (lastRun?.status === 'running' && Date.now() - new Date(lastRun.startedAt) >= STALE_RUN_MS) {
+      Object.assign(lastRun, { status: 'failed', message: 'The run was interrupted.', finishedAt: lastRun.startedAt });
+    }
     return {
-      lastRun: run(db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 1').get()) ?? null,
+      lastRun,
       lastSuccess: run(db.prepare("SELECT * FROM runs WHERE status = 'success' ORDER BY id DESC LIMIT 1").get()) ?? null,
       snapshot: snapshot ? JSON.parse(snapshot.data) : null,
       proposals: listProposals(),
