@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Facility ownership review</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <strong>Facility ownership review</strong>
+      <label class="operator">Operator
+        <select id="operator" aria-label="Operator"></select>
+      </label>
+      <span id="mode" class="mode"></span>
+    </div>
+    <div class="run">
+      <div id="runResult" class="run-result" role="status" aria-live="polite"></div>
+      <button id="runBtn" class="btn primary" type="button">Run Check</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" data-tab="accounts" type="button">CRM Accounts <span class="count" id="countAccounts"></span></button>
+    <button role="tab" data-tab="listings" type="button">Source Listings <span class="count" id="countListings"></span></button>
+    <button role="tab" data-tab="queue" type="button">Review Queue <span class="count" id="countQueue"></span></button>
+  </nav>
+
+  <main id="view" tabindex="-1"></main>
+
+  <div id="drawerBackdrop" class="backdrop" hidden></div>
+  <aside id="drawer" class="drawer" aria-label="Side-by-side comparison" hidden></aside>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
