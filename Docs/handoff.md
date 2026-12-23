@@ -10,6 +10,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | Checkout | A separate git worktree at `.claude/worktrees/fable-run` inside the project folder. Your existing dashboard, its working tree (`phase-2-read-only`) and its `data/` folder were only read, never changed |
 | Local data | `data/` inside that worktree, ignored by git. `data/simulator/` holds the simulated CRM and the recorded decisions |
 | Assessment CRM | Read only. No create, update or delete request has been sent to it, by the app, a script or a reviewer agent |
+| Remote | Pushed to the private repository `kehinde-damascenelabs/facility-ownership-dashboard` under the same branch name, after the search described below came back clean |
 | Pull request | None opened. Nothing is merged |
 
 ## Commits on the branch
