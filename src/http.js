@@ -29,7 +29,11 @@ export async function request(url, { method = 'GET', headers = {}, body, timeout
       lastError = error;
     } catch (error) {
       if (error.final) throw error;
-      lastError = error.name === 'TimeoutError' ? new Error(`${method} ${new URL(url).pathname} timed out after ${timeoutMs} ms`) : error;
+      // Name the request and the cause. The host is left out so a log line or
+      // the dashboard header never shows a private address.
+      lastError = error.name === 'TimeoutError' ? new Error(`${method} ${new URL(url).pathname} timed out after ${timeoutMs} ms`)
+        : error instanceof HttpError ? error
+          : new Error(`${method} ${new URL(url).pathname} could not be reached (${error.cause?.code ?? error.cause?.errors?.[0]?.code ?? error.message})`);
     }
     if (attempt < attempts) await sleep(400 * attempt);
   }

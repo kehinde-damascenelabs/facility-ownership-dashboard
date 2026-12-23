@@ -8,8 +8,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/server.js",
     "check": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/run-check.js",
-    "sim:seed": "node --env-file-if-exists=.env src/cli/seed-simulator.js",
-    "sim:reset": "node --env-file-if-exists=.env src/cli/seed-simulator.js --reset",
+    "sim:seed": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/seed-simulator.js",
+    "sim:reset": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/seed-simulator.js --reset",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
   }
 }

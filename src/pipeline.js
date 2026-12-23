@@ -14,7 +14,11 @@ export async function runCheck({ operator, readSite, crm, store, trigger, target
   const runId = store.startRun({ operator: operator.key, trigger, target });
   if (runId === null) return { status: 'busy', error: 'A check is already running.' };
   try {
-    const [site, accounts, contacts] = await Promise.all([readSite(), crm.listAccounts(), crm.listContacts()]);
+    // Say which source failed, so a failed run can be acted on.
+    const from = (source) => (error) => { throw new Error(`${source}: ${error.message}`); };
+    const [site, accounts, contacts] = await Promise.all([
+      readSite().catch(from('Website')), crm.listAccounts().catch(from('CRM')), crm.listContacts().catch(from('CRM')),
+    ]);
     if (!site.listings.length) throw new Error('The website returned no communities.');
     if (!accounts.length) throw new Error('The CRM returned no accounts.');
     const orphans = contacts.filter((c) => !accounts.some((a) => a.account_id === c.account_id));

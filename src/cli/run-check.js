@@ -13,7 +13,7 @@ if (result.status === 'ok') {
   const s = result.summary;
   console.log(`${stamp} OK (${app.mode.label}): ${s.listings} listings, ${s.facilityAccounts} facility accounts, ${s.items} items, ${s.open} need a decision (${s.newlyOpen} new), ${s.unresolved} unresolved.`);
 } else {
-  console.error(`${stamp} ${result.status.toUpperCase()} (${app.mode.label}): ${result.error} Findings are unchanged.`);
+  console.error(`${stamp} ${result.status.toUpperCase()} (${app.mode.label}): ${String(result.error).replace(/[.\s]*$/, '.')} Findings are unchanged.`);
 }
 await app.close();
 process.exit(result.status === 'ok' ? 0 : 1);
