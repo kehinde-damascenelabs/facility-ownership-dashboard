@@ -128,8 +128,8 @@ function openDb(file) {
     return db.prepare("SELECT * FROM proposals WHERE status <> 'superseded' ORDER BY rowid").all().map(r => {
       const data = JSON.parse(r.data);
       return {
-        ...data, status: r.status, outdated: !r.current, reopened: Boolean(r.reopened), choice: r.choice, note: r.note,
-        decidedAt: r.decided_at, history: historyFor(data, log),
+        compare: {}, separate: [], evidence: [], reviewOnly: false, choices: null, accountIds: [], ...data, status: r.status, outdated: !r.current, reopened: Boolean(r.reopened), choice: r.choice, note: r.note,
+        decidedAt: r.decided_at, history: historyFor({ accountIds: [], ...data }, log),
       };
     });
   }

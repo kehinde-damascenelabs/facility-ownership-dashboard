@@ -353,3 +353,30 @@ describe('the link standard', () => {
     assert.equal(after.identity, before.identity);
   });
 });
+
+describe('what may be made Inactive', () => {
+  const contacts = [{ account_id: 'acc-fern-10001', title: 'Administrator', name: 'Pat Example', is_active: true }];
+
+  test('a differently named record sharing the address and phone is never made Inactive', () => {
+    const campus = account({ account_id: 'acc-campus-2', name: 'Fernhollow Skilled Nursing', care_type: 'Skilled Nursing', ...elsewhere });
+    const result = run({ accounts: [account(), campus], contacts });
+    const p = only(result);
+    assert.equal(p.reviewOnly, true);
+    assert.deepEqual(p.effects.default.ops, []);
+    assert.equal(p.compare['acc-campus-2'].link, 'candidate');
+  });
+
+  test('an Inactive record is never offered or suggested as the survivor', () => {
+    const closed = account({ account_id: 'acc-closed-2', status: 'Inactive' });
+    const p = only(run({ accounts: [closed, account({ phone: '' })] }));
+    assert.equal(p.choices.defaultKey, 'acc-fern-10001');
+    assert.deepEqual(p.choices.options.map(o => o.key), ['acc-fern-10001']);
+  });
+
+  test('billing history appearing on a duplicate reopens the decision', () => {
+    const twin = revenue => account({ account_id: 'acc-twin-2', phone: '', lifetime_revenue: revenue, outstanding_ar: revenue });
+    const before = only(run({ accounts: [account(), twin(0)] }));
+    const after = only(run({ accounts: [account(), twin(500)] }));
+    assert.notEqual(after.fingerprint, before.fingerprint);
+  });
+});

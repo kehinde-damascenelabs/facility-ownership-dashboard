@@ -151,14 +151,15 @@ function compareTable(records, slug, { survivor, locked, fingerprint } = {}) {
 
 /** Why the tool linked each record, or why it is only a candidate. */
 function reasonsCard(records) {
+  records = records.filter(r => r.info.link);
   if (!records.length) return '';
   return `<div class="card spaced"><h3>Why these records are linked or considered</h3><ul class="ev">${records.map(r => `<li>${r.info.link === 'linked' ? '<i class="ok">✓</i>' : '<i class="warn">?</i>'}<span><strong>${esc(r.account.name)}</strong> ${esc(tail(r.account.account_id))}: ${esc(r.info.link === 'linked' ? 'Linked. ' : 'Candidate only. ')}${esc((r.info.because ?? []).join(' '))}</span></li>`).join('')}</ul></div>`;
 }
 
 const pickOf = p => (p.status === 'pending' ? ui.pick[p.fingerprint] : p.choice) ?? p.choices?.defaultKey ?? null;
-const effectOf = p => p.effects[p.choices ? pickOf(p) : 'default'];
+const effectOf = p => p.effects?.[p.choices ? pickOf(p) : 'default'];
 // A record can leave the CRM snapshot after a decision, so missing ones are skipped.
-const recordsOf = p => p.accountIds.map(id => ({ account: acct(id), info: p.compare[id] ?? {} })).filter(r => r.account)
+const recordsOf = p => p.accountIds.map(id => ({ account: acct(id), info: p.compare?.[id] ?? {} })).filter(r => r.account)
   .sort((a, b) => (b.info.link === 'linked') - (a.info.link === 'linked'));
 
 function effectPanel(p, effect) {
@@ -205,6 +206,15 @@ function detail() {
     <div class="actions sticky">${actions}</div>`;
 }
 
+/** Contact details that disagree on a linked record. Shown even when no correction is proposed. */
+function differencesCard(records) {
+  const lines = records.filter(r => r.info.link === 'linked').flatMap(r => (r.info.fields ?? [])
+    .filter(f => ['phone', 'administrator', 'care'].includes(f.key) && f.status === 'differ')
+    .map(f => `${r.account.name} ${tail(r.account.account_id)}: ${f.label} differs. CRM "${f.crm}", website "${f.web}".`));
+  if (!lines.length) return '';
+  return `<div class="card spaced"><h3>Separate differences, not changed</h3><ul class="ev">${lines.map(t => `<li><i class="warn">!</i><span>${esc(t)}</span></li>`).join('')}</ul></div>`;
+}
+
 /* Compare view reached from a data tab: every linked or candidate record for the listing, side by side. */
 function compareView() {
   const { kind, id } = ui.compare;
@@ -228,10 +238,12 @@ function compareView() {
     ${dupOf ? `<p><button data-compare="crm:${esc(dupOf)}">Compare surviving record ${esc(tail(dupOf))}</button></p>` : ''}${compareTable(records, slug)}
     ${slug ? reasonsCard(records) : ''}
     ${searched ? `<div class="card spaced"><h3>Search evidence</h3><ul class="ev">${searched.evidence.map(([, t]) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
-    <div class="card spaced"><h3>Correction</h3>${correction}</div>`;
+    <div class="card spaced"><h3>Correction</h3>${correction}</div>
+    ${differencesCard(records)}`;
 }
 
 /* ---------- data tabs ---------- */
+const statusLabel = status => CSTAT[status] ?? ['Run Check to refresh', ''];
 const comStatus = c => {
   const mine = data.proposals.filter(p => p.listing === c.slug && !p.outdated);
   if (!mine.length || mine.some(p => p.status === 'pending')) return c.status;
@@ -281,7 +293,7 @@ const comColumns = () => [
   { key: 'community', label: 'Community', kind: 'text', get: c => c.name },
   { key: 'address', label: 'Address', kind: 'text', get: c => `${c.street}, ${c.city}, ${c.state} ${c.zip}` },
   { key: 'care', label: 'Care offerings', kind: 'values', get: c => c.care },
-  { key: 'status', label: 'Match status', kind: 'values', get: c => CSTAT[comStatus(c)][0] },
+  { key: 'status', label: 'Match status', kind: 'values', get: c => statusLabel(comStatus(c))[0] },
 ];
 
 function comTab() {
@@ -292,7 +304,7 @@ function comTab() {
   const rows = Tables.apply('com', all, columns, c => [c.name, c.street, c.city, c.zip, c.care.join(' ')].join(' '));
   let h = `<div class="toolbar">${operator}${searchBox('com', 'Search name, address, care')}</div>${Tables.bar('com', columns, rows.length, all.length)}`;
   h += `<div class="scroll"><table>${Tables.head('com', columns)}<tbody>`;
-  h += rows.map(c => `<tr><td><strong>${esc(c.name)}</strong>${c.inDirectory ? '' : '<div class="sub">Announced on the website, not in its directory</div>'}</td><td>${esc(c.street)}<div class="sub">${esc(c.city)}, ${esc(c.state)} ${esc(c.zip)}</div></td><td>${esc(c.care.join(', '))}</td><td>${pill(CSTAT[comStatus(c)])}</td><td><button data-compare="com:${esc(c.slug)}">Compare</button></td></tr>`).join('');
+  h += rows.map(c => `<tr><td><strong>${esc(c.name)}</strong>${c.inDirectory ? '' : '<div class="sub">Announced on the website, not in its directory</div>'}</td><td>${esc(c.street)}<div class="sub">${esc(c.city)}, ${esc(c.state)} ${esc(c.zip)}</div></td><td>${esc(c.care.join(', '))}</td><td>${pill(statusLabel(comStatus(c)))}</td><td><button data-compare="com:${esc(c.slug)}">Compare</button></td></tr>`).join('');
   return h + `</tbody></table></div>${rows.length ? '' : noResults('com')}${stale()}`;
 }
 

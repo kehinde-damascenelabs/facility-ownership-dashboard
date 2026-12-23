@@ -6,7 +6,6 @@ const Tables = (() => {
   const store = {};
   const of = id => (store[id] ??= { q: '', filters: {} });
   const list = v => (Array.isArray(v) ? v : [v]).map(String);
-  const isActive = id => Boolean(of(id).q || Object.keys(of(id).filters).length);
 
   /** A column is { key, label, kind: 'values' | 'text', get(row) }. */
   function apply(id, rows, columns, searchText) {
@@ -31,10 +30,11 @@ const Tables = (() => {
 
   function bar(id, columns, shown, total) {
     const { q, filters } = of(id);
+    const applied = Object.entries(filters).filter(([key]) => columns.some(c => c.key === key));
     const chip = (key, label, value) => `<button class="chip" data-unfilter="${key}" data-table="${id}" title="Remove this filter">${esc(label)}: ${esc(value)} ✕</button>`;
-    const chips = Object.entries(filters).map(([key, value]) => chip(key, columns.find(c => c.key === key)?.label ?? key, list(value).join(' or ')));
+    const chips = applied.map(([key, value]) => chip(key, columns.find(c => c.key === key)?.label ?? key, list(value).join(' or ')));
     if (q) chips.unshift(chip('q', 'Search', q));
-    return `<div class="filterbar"><span class="count">Showing ${shown} of ${total}</span>${chips.join('')}${isActive(id) ? `<button data-clear="${id}">Clear filters</button>` : '<span class="sub">Click a column heading to filter</span>'}</div>`;
+    return `<div class="filterbar"><span class="count">Showing ${shown} of ${total}</span>${chips.join('')}${chips.length ? `<button data-clear="${id}">Clear filters</button>` : '<span class="sub">Click a column heading to filter</span>'}</div>`;
   }
 
   function head(id, columns) {
@@ -55,5 +55,5 @@ const Tables = (() => {
     return `<strong>${esc(column.label)}</strong><div class="pop-body">${body}</div>${current ? `<button class="link" data-unfilter="${column.key}" data-table="${id}">Clear this filter</button>` : ''}`;
   }
 
-  return { of, apply, set, clear, bar, head, popover, isActive };
+  return { of, apply, set, clear, bar, head, popover };
 })();

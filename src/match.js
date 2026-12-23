@@ -4,6 +4,8 @@
 // The standard: a shared address is a reason to investigate. A record is LINKED to a listing only when
 //   (a) its street address matches AND its own name, phone or administrator contact also matches, or
 //   (b) its name matches in the same city AND the phone or administrator contact confirms it, although the street differs.
+// Where two or more records meet that bar, only those whose NAME also matches are linked: a campus can share
+// an address and a phone, so a differently named record is never made Inactive on those alone.
 // Everything else is at most a CANDIDATE, and a candidate alone never justifies a change.
 const crypto = require('node:crypto');
 const N = require('./normalize');
@@ -194,19 +196,26 @@ function proposal(p, evidenceKey = []) {
   const accountIds = [...p.accountIds].sort();
   const identity = `${p.listing ?? ''}|${accountIds.join(',')}`;
   const writes = Object.keys(p.effects).sort().map(key => [key, p.effects[key].ops.map(o => [o.method, o.account, o.fields, o.appendNote ?? ''])]);
+  // Billing history and contacts decide which duplicate to retire; for other findings only the status matters.
   const compared = Object.keys(p.compare ?? {}).sort()
-    .map(id => [id, p.compare[id].fields.map(f => [f.key, f.status, N.name(f.crm), N.name(f.web)])]);
+    .map(id => [id, p.type === 'dup' ? p.compare[id].standing : p.compare[id].standing[0], p.compare[id].fields.map(f => [f.key, f.status, N.name(f.crm), N.name(f.web)])]);
   return {
     reviewOnly: false, choices: null, separate: [], compare: {}, ...p,
     accountIds, identity, fingerprint: hash([identity, Boolean(p.reviewOnly), writes, compared, evidenceKey]),
   };
 }
 
-const comparison = (seen, link, because) => ({ link, because, fields: seen.fields });
+/** Facts outside the field comparison that a reviewer's decision also rests on. */
+const standing = (account, contacts) => [
+  account.status, account.lifetime_revenue > 0, account.outstanding_ar > 0,
+  contacts.filter(c => c.account_id === account.account_id && c.is_active !== false).length,
+];
+const comparison = (seen, link, because, context) => ({ link, because, fields: seen.fields, standing: standing(seen.account, context.contacts) });
 const sentence = list => list.join(', ').replace(/^./, c => c.toUpperCase());
 
 const linkReason = seen => [`${sentence(seen.supports)}.`];
 function candidateReason(seen) {
+  if (seen.linkable) return [`${sentence(seen.supports)}, but its name differs and more than one record claims this listing.`];
   if (seen.address) return ['Shares the street address, but its name, phone and administrator contact do not tie it to this listing.'];
   if (seen.phone || seen.administrator) return [`${sentence(seen.supports)}, but the name and address do not both match.`];
   return ['Similar name in the same city, but the street address differs and nothing else confirms it.'];
@@ -273,7 +282,7 @@ function correctionProposal(listing, seen, others, context) {
       ...(preserve ? [['warn', 'Revenue history and an unpaid balance: the old record must be preserved.']] : []),
       ...(others.length ? [['warn', `${others.length} other record${others.length > 1 ? 's are' : ' is'} also a candidate for this listing, reviewed separately.`]] : []),
     ],
-    compare: { [account.account_id]: comparison(seen, 'linked', linkReason(seen)) },
+    compare: { [account.account_id]: comparison(seen, 'linked', linkReason(seen), context) },
     separate: separateDiscrepancies(seen, effect),
     effects: { default: effect },
   });
@@ -299,7 +308,7 @@ function reviewOnly(listing, candidates, linked, context) {
         : 'No record meets the standard for a link, so no record is renamed, re-parented or marked Inactive, and none is created.'],
     ],
     compare: Object.fromEntries(candidates.map(c => [c.account.account_id,
-      linked.includes(c) ? comparison(c, 'linked', linkReason(c)) : comparison(c, 'candidate', candidateReason(c))])),
+      linked.includes(c) ? comparison(c, 'linked', linkReason(c), context) : comparison(c, 'candidate', candidateReason(c), context)])),
     effects: { default: { ops: [], keeps: settle } },
   });
 }
@@ -308,10 +317,12 @@ function reviewOnly(listing, candidates, linked, context) {
 function duplicateProposal(listing, linked, context) {
   const { operatorId, contacts } = context;
   const score = c => [c.phone, c.administrator, c.account.parent_id === operatorId, c.name].filter(Boolean).length;
-  const best = Math.max(...linked.map(score));
-  const leaders = linked.filter(c => score(c) === best);
+  const active = linked.filter(c => c.account.status !== 'Inactive');
+  const best = Math.max(...active.map(score));
+  const leaders = active.filter(c => score(c) === best);
   const suggested = leaders.length === 1 ? leaders[0].account : null;
   const group = linked.map(c => c.account);
+  const survivors = active.map(c => c.account);
   return proposal({
     type: 'dup', strength: 'strong', listing: listing.slug, accountIds: group.map(a => a.account_id), title: listing.name,
     why: `${group.length} records are each linked to this listing on their own evidence.`,
@@ -320,12 +331,13 @@ function duplicateProposal(listing, linked, context) {
       ...linked.map(c => ['ok', `${short(c.account)}: ${c.supports.join(', ')}.`]),
       suggested ? ['ok', `Suggested survivor: ${short(suggested)}, which has the most supporting evidence.`] : ['warn', 'The records are equally supported, so you choose the survivor.'],
     ],
-    compare: Object.fromEntries(linked.map(c => [c.account.account_id, comparison(c, 'linked', linkReason(c))])),
+    compare: Object.fromEntries(linked.map(c => [c.account.account_id, comparison(c, 'linked', linkReason(c), context)])),
+    separate: linked.flatMap(c => separateDiscrepancies(c, { ops: [] }).map(text => `${short(c.account)}: ${text}`)),
     choices: {
       label: 'Which record survives?', defaultKey: suggested?.account_id ?? null,
-      options: group.map(a => ({ key: a.account_id, label: a.name, detail: `…${a.account_id.slice(-5)} · ${parentLabel(a, 'No parent')}` })),
+      options: survivors.map(a => ({ key: a.account_id, label: a.name, detail: `…${a.account_id.slice(-5)} · ${parentLabel(a, 'No parent')}` })),
     },
-    effects: Object.fromEntries(group.map(a => [a.account_id, survivorEffect(a, group, listing, operatorId, contacts)])),
+    effects: Object.fromEntries(survivors.map(a => [a.account_id, survivorEffect(a, group, listing, operatorId, contacts)])),
   });
 }
 
@@ -390,7 +402,10 @@ function analyse({ listings, accounts, contacts = [] }) {
 
   const communities = listings.map(listing => {
     const candidates = candidatesFor(listing, open, claimed, context);
-    const linked = candidates.filter(c => c.linkable);
+    const qualifying = candidates.filter(c => c.linkable);
+    let linked = qualifying.length === 1 ? qualifying : qualifying.filter(c => c.name);
+    // A group with no Active record has no safe survivor.
+    if (linked.length >= 2 && linked.every(c => c.account.status === 'Inactive')) linked = [];
     const found = [];
     if (!candidates.length) {
       found.push(missingRecord(listing, facilities, context));
@@ -403,7 +418,7 @@ function analyse({ listings, accounts, contacts = [] }) {
     if (candidates.length > linked.length) found.push(reviewOnly(listing, candidates, linked, context));
     proposals.push(...found.filter(Boolean));
 
-    for (const c of candidates) remember(c, listing, c.linkable ? 'yes' : 'possible');
+    for (const c of candidates) remember(c, listing, linked.includes(c) ? 'yes' : 'possible');
 
     const correction = found.find(p => p && !p.reviewOnly);
     const status = !candidates.length ? 'missing'
