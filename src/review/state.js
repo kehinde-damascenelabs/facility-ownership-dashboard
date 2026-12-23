@@ -1,0 +1,122 @@
+// Joins the computed review items with the reviewer's saved decisions.
+//
+// A decision belongs to an item only while the item's fingerprint (its
+// evidence and its proposed change) is the one that was decided on. If either
+// changes materially the item comes back as open and the old decision is shown
+// as history. That one rule is what makes daily reruns quiet but not blind.
+import { evaluate } from '../match/findings.js';
+
+const latestByKey = (decisions) => {
+  const map = new Map();
+  for (const d of decisions) map.set(d.item_key, d);
+  return map;
+};
+
+const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null });
+
+export function statusFor(item, decision, target) {
+  if (item.stance === 'wait') return { status: 'waiting', decision: null, previous: null, reopened: null };
+  if (!decision) return { status: 'open', decision: null, previous: null, reopened: null };
+  // A decision made against one CRM (the simulator, say) never counts for another.
+  if (target && decision.target !== target) {
+    return { status: 'open', decision: null, previous: brief(decision), reopened: `This was decided against the ${decision.target} CRM. It does not carry over; decide it again here.` };
+  }
+  if (decision.fingerprint !== item.fingerprint) {
+    return { status: 'open', decision: null, previous: brief(decision), reopened: 'The evidence or the proposed change is different from what was decided before, so it needs a fresh decision.' };
+  }
+  if (decision.decision === 'reject') return { status: 'rejected', decision: brief(decision), previous: null, reopened: null };
+  if (decision.decision === 'unresolved') return { status: 'unresolved', decision: brief(decision), previous: null, reopened: null };
+  switch (decision.apply_status) {
+    case 'local': return { status: 'approved', decision: brief(decision), previous: null, reopened: null };
+    case 'failed': return { status: 'apply_failed', decision: brief(decision), previous: null, reopened: null };
+    case 'not_sent': return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was approved while writes were switched off, so nothing was sent. It is never sent later: approve it again to send it.' };
+    // Applied, yet the difference is back: the CRM no longer has the change.
+    default: return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was applied before, but the CRM shows the earlier value again.' };
+  }
+}
+
+export function buildState({ operator, snapshot, decisions, target }) {
+  if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map(historyRow).reverse() };
+  const latest = latestByKey(decisions);
+  const input = { operator, listings: snapshot.listings, accounts: snapshot.accounts, contacts: snapshot.contacts, siteContext: snapshot.siteContext };
+
+  // First pass without reviewer rulings, to learn which rulings still apply.
+  const base = evaluate(input);
+  const identity = new Map();
+  for (const item of base.items) {
+    if (item.kind !== 'possible_match') continue;
+    const d = latest.get(item.key);
+    if (!d || d.fingerprint !== item.fingerprint || d.decision === 'unresolved' || (target && d.target !== target)) continue;
+    identity.set(`${item.listingId}|${item.accountId}`, { ruling: d.decision === 'approve' ? 'same' : 'different', reason: d.reason, at: d.decided_at });
+  }
+  const evaluation = identity.size ? evaluate({ ...input, identity }) : base;
+
+  const items = evaluation.items.map((item) => ({ ...item, ...statusFor(item, latest.get(item.key), target) }));
+  const currentKeys = new Set(items.map((i) => i.key));
+  const perFacility = new Map();
+  for (const item of items) {
+    const f = perFacility.get(item.facilityKey) ?? { open: 0, unresolved: 0, waiting: 0, total: 0 };
+    f.total += 1;
+    if (['open', 'apply_failed'].includes(item.status)) f.open += 1;
+    if (item.status === 'unresolved') f.unresolved += 1;
+    if (item.status === 'waiting') f.waiting += 1;
+    perFacility.set(item.facilityKey, f);
+  }
+  const facilityState = (key) => {
+    const f = perFacility.get(key);
+    if (!f) return 'no_items';
+    if (f.open) return 'needs_decision';
+    if (f.unresolved) return 'unresolved';
+    if (f.waiting) return 'waiting';
+    return 'reconciled';
+  };
+
+  return {
+    hasSnapshot: true,
+    snapshotAt: snapshot.takenAt,
+    siteChecks: snapshot.siteChecks,
+    items,
+    listings: evaluation.listings.map((l) => ({ ...l, review: facilityState(l.id) })),
+    accounts: evaluation.accounts.map((a) => ({ ...a, review: facilityState(a.listingId ?? `account:${a.account_id}`) })),
+    comparisons: evaluation.comparisons,
+    counts: countItems(items, evaluation, perFacility, facilityState),
+    // Decisions whose item no longer exists are kept as history, for example a
+    // difference that disappeared because the approved change is now in the CRM.
+    history: decisions.map((d) => ({ ...historyRow(d), current: latest.get(d.item_key) === d && currentKeys.has(d.item_key) })).reverse(),
+  };
+}
+
+const historyRow = (d) => ({
+  ...brief(d), key: d.item_key, target: d.target, kind: d.item.kind, facilityName: d.item.facilityName, title: d.item.title,
+  crmValue: d.item.crmValue, siteValue: d.item.siteValue, effect: d.item.effect, valueLabels: d.item.valueLabels,
+});
+
+const emptyCounts = () => ({ items: 0, open: 0, ready: 0, judgment: 0, keep: 0, waiting: 0, unresolved: 0, approved: 0, rejected: 0, failed: 0, facilities: 0, reconciled: 0 });
+
+function countItems(items, evaluation, perFacility, facilityState) {
+  const c = emptyCounts();
+  c.items = items.length;
+  for (const i of items) {
+    if (i.status === 'open') { c.open += 1; if (i.stance === 'change') c.ready += 1; else if (i.stance === 'keep') c.keep += 1; else c.judgment += 1; }
+    if (i.status === 'apply_failed') { c.open += 1; c.failed += 1; }
+    if (i.status === 'waiting') c.waiting += 1;
+    if (i.status === 'unresolved') c.unresolved += 1;
+    if (i.status === 'approved') c.approved += 1;
+    if (i.status === 'rejected') c.rejected += 1;
+  }
+  c.facilities = perFacility.size;
+  c.reconciled = [...perFacility.keys()].filter((k) => facilityState(k) === 'reconciled').length;
+  const linked = evaluation.accounts.filter((a) => a.link === 'linked');
+  c.listings = evaluation.listings.length;
+  c.listingsLinked = evaluation.listings.filter((l) => l.link === 'linked').length;
+  c.listingsPossible = evaluation.listings.filter((l) => l.link === 'possible').length;
+  c.listingsMissing = evaluation.listings.filter((l) => l.link === 'missing').length;
+  c.listingsAllAgree = evaluation.listings.filter((l) => l.link === 'linked' && l.differences === 0 && l.accountIds.length === 1).length;
+  c.facilityAccounts = evaluation.accounts.length;
+  c.parentAccounts = evaluation.parentAccounts;
+  c.accountsLinked = linked.length;
+  c.accountsUnderOperator = evaluation.accounts.filter((a) => a.underOperator).length;
+  c.accountsNotListed = evaluation.accounts.filter((a) => a.link === 'not_listed').length;
+  c.accountsPossible = evaluation.accounts.filter((a) => a.link === 'possible').length;
+  return c;
+}

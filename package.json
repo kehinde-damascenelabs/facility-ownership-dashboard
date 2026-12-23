@@ -1,0 +1,15 @@
+{
+  "name": "facility-ownership-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Compares an operator's website with CRM facility accounts and lets a reviewer decide every correction",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/server.js",
+    "check": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/run-check.js",
+    "sim:seed": "node --env-file-if-exists=.env src/cli/seed-simulator.js",
+    "sim:reset": "node --env-file-if-exists=.env src/cli/seed-simulator.js --reset",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  }
+}

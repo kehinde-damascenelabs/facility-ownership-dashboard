@@ -1,0 +1,75 @@
+// The dashboard's web server. It listens on this computer only.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
+import { createApp, UserError } from './app.js';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 100_000) throw new UserError(413, 'The request is too large.');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    throw new UserError(400, 'The request is not valid JSON.');
+  }
+}
+
+export function createServer(app) {
+  return http.createServer(async (req, res) => {
+    const send = (status, body, type = 'application/json; charset=utf-8') => {
+      res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+    };
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      // Only this computer's own pages may talk to the dashboard.
+      const host = (req.headers.host ?? '').split(':')[0];
+      if (!['127.0.0.1', 'localhost'].includes(host)) return send(403, { error: 'This dashboard only answers on this computer.' });
+
+      if (req.method === 'GET' && url.pathname === '/api/state') return send(200, app.getState());
+
+      if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
+        // A page on another website cannot set this header without permission,
+        // which keeps a stray link from recording a decision.
+        if (req.headers['x-requested-with'] !== 'dashboard') return send(403, { error: 'Request not accepted.' });
+        const body = await readJson(req);
+        if (url.pathname === '/api/run') return send(200, { result: await app.runCheckNow('manual'), state: app.getState() });
+        if (url.pathname === '/api/decide') {
+          const result = await app.decide(body);
+          return send(200, { ...result, state: app.getState() });
+        }
+        return send(404, { error: 'Not found.' });
+      }
+
+      if (req.method === 'GET') {
+        const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+        const file = path.join(PUBLIC_DIR, name);
+        if (file.startsWith(PUBLIC_DIR) && TYPES[path.extname(file)] && fs.existsSync(file)) return send(200, fs.readFileSync(file), TYPES[path.extname(file)]);
+      }
+      return send(404, { error: 'Not found.' });
+    } catch (error) {
+      if (error instanceof UserError) return send(error.status, { error: error.message });
+      console.error(`Request failed: ${error.message}`);
+      return send(500, { error: 'Something went wrong. The details are in the server log.' });
+    }
+  });
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const config = loadConfig();
+  const app = await createApp(config);
+  createServer(app).listen(config.port, '127.0.0.1', () => {
+    console.log(`Dashboard: http://127.0.0.1:${config.port}/  (${app.mode.label})`);
+    if (app.sim) console.log(`Simulated CRM browser: ${app.sim.browserUrl}${app.sim.isSeeded ? '' : '  (empty: run "npm run sim:seed")'}`);
+  });
+}
