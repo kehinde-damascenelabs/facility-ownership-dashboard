@@ -18,7 +18,8 @@ export function createCrmClient({ baseUrl, token, allowWrites = false, label = '
     if (method !== 'GET' && !allowWrites) {
       throw new WriteBlockedError(`${method} ${path} was not sent: writes to the ${label} are not enabled.`);
     }
-    const { text } = await request(root + path, { method, body, headers: { Authorization: `Bearer ${token}` }, fetchImpl, timeoutMs });
+    // secrets: the token is blanked out of any error text before it can reach a log, the database or the screen.
+    const { text } = await request(root + path, { method, body, headers: { Authorization: `Bearer ${token}` }, fetchImpl, timeoutMs, secrets: [token] });
     try {
       return JSON.parse(text);
     } catch {

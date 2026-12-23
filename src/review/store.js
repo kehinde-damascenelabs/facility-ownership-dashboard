@@ -32,7 +32,12 @@ export function openStore(dbPath) {
   const parseDecision = (row) => row && { ...row, item: JSON.parse(row.item), apply_detail: row.apply_detail ? JSON.parse(row.apply_detail) : null };
 
   return {
-    close: () => db.close(),
+    // Folding the write-ahead log back into the main file on close keeps the
+    // database a single file that can be copied or set aside safely.
+    close() {
+      try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* another process has it open; its own close does this */ }
+      db.close();
+    },
 
     // A run that is still marked "running" long after it started was interrupted.
     startRun({ operator, trigger, target }) {
@@ -43,9 +48,16 @@ export function openStore(dbPath) {
     },
 
     // Success: the new snapshot and the run result are saved together or not at all.
-    completeRun(runId, operator, snapshot, summary) {
+    // unlessWrittenAfter: the newest decision that existed when the check began
+    // reading. If a change reached the CRM after that (from the dashboard, while
+    // a scheduled check was running), the copy just read may predate it, so the
+    // check is refused instead of saving an out-of-date picture.
+    completeRun(runId, operator, snapshot, summary, { unlessWrittenAfter = null } = {}) {
       db.exec('BEGIN IMMEDIATE');
       try {
+        if (unlessWrittenAfter !== null && db.prepare("SELECT 1 FROM decisions WHERE operator = ? AND id > ? AND apply_status IN ('applied', 'failed')").get(operator, unlessWrittenAfter)) {
+          throw new Error('A change was sent to the CRM while this check was reading it, so what was read may already be out of date. Nothing was saved. Run the check again.');
+        }
         const takenAt = iso();
         db.prepare('INSERT INTO snapshots (operator, run_id, taken_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(operator) DO UPDATE SET run_id = excluded.run_id, taken_at = excluded.taken_at, data = excluded.data')
           .run(operator, runId, takenAt, JSON.stringify(snapshot));
@@ -78,30 +90,37 @@ export function openStore(dbPath) {
 
     // After a confirmed write, the records that were read back replace their
     // old copies, so the next view reflects the CRM without a full re-check.
+    // Read, change and save happen in one transaction, so a check finishing in
+    // another process cannot slip in between.
     patchSnapshot(operator, { accounts = [], contacts = [] }) {
-      const row = db.prepare('SELECT data FROM snapshots WHERE operator = ?').get(operator);
-      if (!row) return;
-      const data = JSON.parse(row.data);
-      for (const a of accounts) {
-        const i = data.accounts.findIndex((x) => x.account_id === a.account_id);
-        if (i >= 0) data.accounts[i] = a; else data.accounts.push(a);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const row = db.prepare('SELECT data FROM snapshots WHERE operator = ?').get(operator);
+        if (row) {
+          const data = JSON.parse(row.data);
+          for (const a of accounts) {
+            const i = data.accounts.findIndex((x) => x.account_id === a.account_id);
+            if (i >= 0) data.accounts[i] = a; else data.accounts.push(a);
+          }
+          for (const c of contacts) {
+            const i = data.contacts.findIndex((x) => x.contact_id === c.contact_id);
+            if (i >= 0) data.contacts[i] = c; else data.contacts.push(c);
+          }
+          db.prepare('UPDATE snapshots SET data = ? WHERE operator = ?').run(JSON.stringify(data), operator);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
       }
-      for (const c of contacts) {
-        const i = data.contacts.findIndex((x) => x.contact_id === c.contact_id);
-        if (i >= 0) data.contacts[i] = c; else data.contacts.push(c);
-      }
-      db.prepare('UPDATE snapshots SET data = ? WHERE operator = ?').run(JSON.stringify(data), operator);
     },
+
+    lastDecisionId: (operator) => Number(db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM decisions WHERE operator = ?').get(operator).id),
 
     addDecision({ operator, item, decision, reason, target, apply }) {
       const at = iso();
       return Number(db.prepare(`INSERT INTO decisions (operator, item_key, fingerprint, decision, reason, decided_at, target, item, apply_status, apply_detail, applied_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(operator, item.key, item.fingerprint, decision, reason, at, target, JSON.stringify(item), apply.status, JSON.stringify(apply), apply.status === 'applied' ? at : null).lastInsertRowid);
-    },
-
-    updateApply(decisionId, apply) {
-      db.prepare('UPDATE decisions SET apply_status = ?, apply_detail = ?, applied_at = ? WHERE id = ?')
-        .run(apply.status, JSON.stringify(apply), apply.status === 'applied' ? iso() : null, decisionId);
     },
 
     decisions: (operator) => db.prepare('SELECT * FROM decisions WHERE operator = ? ORDER BY id').all(operator).map(parseDecision),

@@ -10,7 +10,7 @@ const badge = ([label, tone]) => `<span class="badge ${tone}">${h(label)}</span>
 
 const ACCOUNT_LINK = {
   linked: ['Linked to a listing', 'ok'], possible: ['Possible match', 'warn'], not_listed: ['Not on website', 'bad'],
-  superseded: ['Superseded', 'muted'], ruled_out: ['Ruled out by reviewer', 'muted'], unrelated: ['Not related', 'muted'],
+  successor: ['Possible new operator', 'warn'], superseded: ['Superseded', 'muted'], ruled_out: ['Ruled out by reviewer', 'muted'], unrelated: ['Not related', 'muted'],
 };
 const LISTING_LINK = { linked: ['Linked to an account', 'ok'], possible: ['Possible match', 'warn'], missing: ['Missing from CRM', 'bad'] };
 const REVIEW = {
@@ -24,7 +24,7 @@ const STATUS = {
 };
 const KIND = {
   parent: 'Parent company', duplicate: 'Duplicate', create_account: 'Missing account', name: 'Name', address: 'Address', phone: 'Phone',
-  administrator: 'Administrator', care: 'Care type', contact_move: 'Contact', possible_match: 'Possible match',
+  administrator: 'Administrator', care: 'Care type', status: 'CRM status', contact_move: 'Contact', possible_match: 'Possible match',
   not_listed: 'Not on website', possible_successor: 'Possible new operator',
 };
 const RESULT = { agree: 'Agrees', differ: 'Differs', partial: 'Partly agrees', kept: 'Differs, kept on purpose', uncertain: 'Uncertain', na: 'Not published' };
@@ -64,7 +64,7 @@ function renderHeader() {
   const mode = $('#mode');
   mode.className = `mode ${S.mode.key}`;
   mode.title = S.mode.detail;
-  mode.innerHTML = h(S.mode.label) + (S.simulator ? `<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
+  mode.innerHTML = h(S.mode.label) + (S.simulator ? `${S.simulator.seededAt ? `<span class="seeded" title="When the local copy was taken from the real CRM. Changes made in the real CRM since then are not in it.">copied ${h(when(S.simulator.seededAt))}</span>` : ''}<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
 
   const el = $('#runResult');
   const run = S.latestRun;
@@ -82,7 +82,7 @@ function renderHeader() {
   } else if (run.status === 'ok' && run.summary) {
     const s = run.summary;
     const site = s.site ?? {};
-    el.innerHTML = `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)}) · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting`;
+    el.innerHTML = `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)}) · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting`;
   } else {
     el.innerHTML = 'A check is running…';
   }
@@ -170,7 +170,7 @@ function accountsTab() {
     { key: 'billing', label: 'Billing', filter: true, text: (a) => (a.billingHold ? 'Revenue + unpaid balance' : '—') },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
-  const order = { linked: 0, possible: 1, not_listed: 2, superseded: 3, ruled_out: 4, unrelated: 5 };
+  const order = { linked: 0, possible: 1, not_listed: 2, successor: 3, superseded: 4, ruled_out: 5, unrelated: 6 };
   const rows = [...S.accounts].sort((a, b) => order[a.link] - order[b.link] || a.name.localeCompare(b.name));
   const c = S.counts;
   return renderTable({
@@ -249,7 +249,9 @@ function itemHtml(item) {
   }
 
   const failed = item.status === 'apply_failed'
-    ? `<div class="notice bad"><b>The change did not complete.</b> ${h(item.decision.error ?? '')}<ul class="steps">${item.decision.steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>Retry is safe: it reads the CRM first and only sends what is still missing.</div>` : '';
+    ? `<div class="notice bad"><b>The change did not complete.</b> ${h(item.decision.error ?? '')}<ul class="steps">${item.decision.steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>${item.decision.stale
+      ? 'Approving again will not change this: the record is not as it was when the item was shown. Press <b>Run Check</b> and review what it shows.'
+      : 'Retry is safe: it reads the CRM first, sends only what is still missing, and never creates a record a second time.'}</div>` : '';
   const reopened = item.reopened
     ? `<div class="notice">${h(item.reopened)}${item.previous ? ` Earlier: ${h(item.previous.decision)} on ${h(when(item.previous.decidedAt))}${item.previous.reason ? `, "${h(item.previous.reason)}"` : ''}.` : ''}</div>` : '';
 
@@ -380,17 +382,17 @@ function drawerHtml() {
     }).join('')}</tr>`).join('');
     const basis = `<tr><td>Why it is here</td><td class="sub">The website is the reference for what the operator publishes.</td>${records.map((r) => `<td>${h(r.basis)}</td>`).join('')}</tr>`;
     return `${close}<h2>${h(listing.name)}</h2><div class="sub">${h(site.address)} · ${badge(LISTING_LINK[S.listings.find((l) => l.id === listingId).link])}</div>
-      ${records.length ? `<div class="compare"><table><thead>${head}</thead><tbody>${body}${basis}</tbody></table></div>${legend}` : '<p class="empty">No CRM record shares this address, and none in this city matches the name, phone or administrator.</p>'}
+      ${records.length ? `<div class="compare"><table><thead>${head}</thead><tbody>${body}${basis}</tbody></table></div>${legend}` : '<p class="empty">Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.</p>'}
       ${items(listingId)}`;
   }
 
   if (account) {
-    const facilityKey = `account:${account.account_id}`;
+    const facilityKey = account.facilityKey ?? `account:${account.account_id}`;
     const neighbours = S.accounts.filter((a) => a.account_id !== account.account_id && a.billing_street && a.billing_zip === account.billing_zip
       && a.billing_street.toLowerCase().split(' ')[0] === account.billing_street.toLowerCase().split(' ')[0]);
     const columns = [account, ...neighbours];
     const rows = [['Name', (a) => a.name], ['Parent company', (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)'], ['Address', (a) => `${a.billing_street}, ${a.billing_city}, ${a.billing_state} ${a.billing_zip}`], ['Phone', (a) => a.phone], ['Care type', (a) => a.care_type], ['CRM status', (a) => a.status], ['Contacts', (a) => String(a.contactCount)]];
-    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(ACCOUNT_LINK[account.link])} ${account.link === 'unrelated' ? `Nothing ties this record to a community on ${h(S.operator.name)}'s website.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
+    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(ACCOUNT_LINK[account.link])} ${account.link === 'unrelated' ? `Nothing ties this record to a community on ${h(S.operator.name)}'s website.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
       <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a, i) => `<th>${h(a.name)} ${i ? badge(['same street number and ZIP', 'warn']) : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(([label, get]) => `<tr><td>${label}</td>${columns.map((a) => `<td>${h(get(a))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       ${items(facilityKey)}`;

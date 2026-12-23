@@ -56,11 +56,40 @@ test('stops when the site repeats a page instead of serving the one asked for', 
   await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /did not match the first page/);
 });
 
-test('stops when fewer communities are read than the directory says it lists', async () => {
+test('stops when one directory page states a different total from the first', async () => {
   const site = fakeSite(world().listings, { pageSize: 4 });
   const page1 = await site.fetchText(`${BASE}/communities`);
   site.override('/communities', page1.replace('9 communities listed', '12 communities listed'));
-  await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /did not match the first page|says 12 communities are listed/);
+  await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /Directory page 2 did not match the first page/);
+});
+
+test('stops when fewer communities are read than every directory page says are listed', async () => {
+  const site = fakeSite(world().listings, { pageSize: 4 });
+  // All three pages agree with each other and claim 12, but only 9 cards exist.
+  for (const path of ['/communities', '/communities?page=2', '/communities?page=3']) {
+    site.override(path, (await site.fetchText(BASE + path)).replace('9 communities listed', '12 communities listed'));
+  }
+  await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /The directory says 12 communities are listed but 9 were read/);
+});
+
+test('stops when the home page is not the real home page', () => fails((site) => site.override('/', '<html><body><h1>Scheduled maintenance</h1></body></html>'), /The home page was not recognised/));
+
+test('stops when a community page has an unknown field and no phone: the field may have been renamed', async () => {
+  const site = fakeSite(world().listings);
+  const page = await site.fetchText(`${BASE}/communities/bellhaven-of-goshen`);
+  site.override('/communities/bellhaven-of-goshen', page.replace('<dt>Phone</dt>', '<dt>Main Line</dt>'));
+  await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /has a field this tool does not know \("main line"\) and no phone/);
+});
+
+test('an extra field on a page that still has phone and administrator is reported, and the read goes on', async () => {
+  const site = fakeSite(world().listings);
+  const page = await site.fetchText(`${BASE}/communities/bellhaven-of-goshen`);
+  site.override('/communities/bellhaven-of-goshen', page.replace('</dl>', '<dt>Visiting Hours</dt><dd>9 to 5</dd></dl>'));
+  const result = await scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText });
+  assert.equal(result.listings.length, 9);
+  assert.deepEqual(result.checks.unreadLabels, ['visiting hours']);
+  assert.equal(result.listings.find((l) => l.id === 'bellhaven-of-goshen').phone, '(555) 010-0003');
+  assert.ok(!('otherLabels' in result.listings[0]));
 });
 
 test('stops when a community page has no address', () => fails((site) => site.override('/communities/bellhaven-of-goshen', '<h1>Bellhaven of Goshen</h1><dl class="detail"><dt>Care Offerings</dt><dd><span class="badge">Assisted Living</span></dd></dl>'), /is missing: street, city, state, zip/));

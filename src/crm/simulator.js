@@ -11,8 +11,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-export const SIMULATOR_TOKEN = 'simulator-token';
-
 const ACCOUNT_FIELDS = ['name', 'parent_id', 'billing_street', 'billing_city', 'billing_state', 'billing_zip', 'care_type', 'status', 'phone', 'chow_current_account', 'duplicate_of_account', 'note'];
 const CONTACT_FIELDS = ['account_id', 'name', 'title', 'email', 'phone', 'is_active'];
 const STATUSES = ['Active', 'Inactive', 'Needs Review'];
@@ -30,6 +28,13 @@ export class CrmSimulator {
     this.seededAt = null;
     this.failures = [];
     this.requests = [];
+    // Test hook: fields the simulator accepts and then silently does not store,
+    // the way an API can ignore a field it does not support. This is the risk
+    // the real API's undocumented write fields leave open.
+    this.ignoreFields = [];
+    // Made up at start and held in memory only. Nothing outside this process
+    // can know it, so no other program or web page can write to the simulator.
+    this.token = randomBytes(24).toString('hex');
     if (storePath && fs.existsSync(storePath)) this.load();
   }
 
@@ -95,8 +100,9 @@ export class CrmSimulator {
     return errors;
   }
 
-  route(method, url, body) {
+  route(method, url, sent) {
     const { pathname, searchParams } = url;
+    const body = sent && this.ignoreFields.length ? Object.fromEntries(Object.entries(sent).filter(([key]) => !this.ignoreFields.includes(key))) : sent;
     const q = (name) => (searchParams.get(name) ?? '').trim().toLowerCase();
     const paged = (rows) => {
       const size = Math.min(200, Math.max(1, Number(searchParams.get('page_size') ?? 50) || 1));
@@ -187,11 +193,14 @@ export class CrmSimulator {
       res.end(type === 'application/json' ? JSON.stringify(payload) : payload);
     };
     try {
+      // Only this computer's own address is answered, which stops a web page
+      // elsewhere from reaching the simulator through a look-alike host name.
+      if (!['127.0.0.1', 'localhost'].includes((req.headers.host ?? '').split(':')[0])) return send(403, { detail: 'The simulator only answers on this computer.' });
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET') return send(405, { detail: 'Method Not Allowed' });
         return send(200, this.browserPage(url), 'text/html; charset=utf-8');
       }
-      if (req.headers.authorization !== `Bearer ${SIMULATOR_TOKEN}`) return send(401, { detail: 'Provide the simulator token as: Authorization: Bearer <token>' });
+      if (req.headers.authorization !== `Bearer ${this.token}`) return send(401, { detail: 'The simulator only accepts requests from the dashboard that started it.' });
       let body;
       if (req.method === 'POST' || req.method === 'PATCH') {
         const chunks = [];

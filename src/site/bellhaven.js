@@ -32,12 +32,22 @@ export function parseCommunityLinks(html) {
   return [...new Set([...html.matchAll(/href="\/communities\/([^"?#/]+)"/g)].map((m) => m[1]))];
 }
 
+const KNOWN_LABELS = ['address', 'care offerings', 'administrator', 'phone'];
+
 export function parseDetailPage(html, slug) {
   const name = text(html.match(/<h1>([\s\S]*?)<\/h1>/)?.[1]);
   const list = html.match(/<dl class="detail">([\s\S]*?)<\/dl>/)?.[1];
   if (!name || !list) throw new Error(`The page for "${slug}" was not recognised.`);
   const fields = {};
   for (const m of list.matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)) fields[text(m[1]).toLowerCase()] = m[2];
+  // A label this tool does not know, on a page that also lacks a phone or an
+  // administrator, may be that field under a new name. Reading it as "not
+  // published" would hide a real difference, so the check stops instead.
+  const unknown = Object.keys(fields).filter((label) => !KNOWN_LABELS.includes(label));
+  const absent = ['administrator', 'phone'].filter((label) => !text(fields[label]));
+  if (unknown.length && absent.length) {
+    throw new Error(`The page for "${name}" has a field this tool does not know ("${unknown.join('", "')}") and no ${absent.join(' or ')}. The page layout may have changed.`);
+  }
   const [streetHtml, placeHtml] = String(fields.address ?? '').split(/<br\s*\/?>/i);
   const place = text(placeHtml).match(/^(.+),\s*([A-Z]{2})\s+(\d{5})(?:-\d{4})?$/);
   const listing = {
@@ -51,6 +61,8 @@ export function parseDetailPage(html, slug) {
     // Phone and administrator are compared only where the site publishes them.
     administrator: text(fields.administrator),
     phone: text(fields.phone),
+    // Labels that were on the page and not read. Reported with the check.
+    otherLabels: unknown,
   };
   const missing = ['street', 'city', 'state', 'zip'].filter((k) => !listing[k]);
   if (!listing.care.length) missing.push('care offerings');
@@ -89,9 +101,12 @@ export async function scrapeBellhaven({ baseUrl, fetchText = async (url) => (awa
   if (cards.size !== first.stated) throw new Error(`The directory says ${first.stated} communities are listed but ${cards.size} were read.`);
 
   // 2. Other pages can announce a community that is not in the directory yet.
+  //    The home page must be the real one: an error or maintenance page served
+  //    in its place would otherwise read as "nothing announced".
   const home = await get('/');
-  const navPaths = [...new Set([...(home.match(/<nav>([\s\S]*?)<\/nav>/)?.[1] ?? '').matchAll(/href="(\/[^"?#]*)"/g)].map((m) => m[1]))]
-    .filter((p) => p !== '/' && p !== '/communities');
+  const allNavPaths = [...new Set([...(home.match(/<nav>([\s\S]*?)<\/nav>/)?.[1] ?? '').matchAll(/href="(\/[^"?#]*)"/g)].map((m) => m[1]))];
+  if (!allNavPaths.includes('/communities')) throw new Error('The home page was not recognised (its menu has no link to the community directory).');
+  const navPaths = allNavPaths.filter((p) => p !== '/' && p !== '/communities');
   const pages = [{ path: '/', html: home, label: 'Home page announcement' }];
   for (const path of navPaths) pages.push({ path, html: await get(path), label: `Announcement on ${path}` });
   const siteContext = [];
@@ -105,11 +120,14 @@ export async function scrapeBellhaven({ baseUrl, fetchText = async (url) => (awa
   }
 
   // 3. Every community's own page.
+  const unreadLabels = new Set();
   const listings = await inBatches([...foundOn.keys()], 6, async (slug) => {
     const listing = parseDetailPage(await get(`/communities/${slug}`), slug);
     const card = cards.get(slug);
     if (card && card.name !== listing.name) throw new Error(`The directory calls a community "${card.name}" but its page says "${listing.name}".`);
-    return { ...listing, foundOn: foundOn.get(slug), path: `/communities/${slug}` };
+    const { otherLabels, ...fields } = listing;
+    for (const label of otherLabels) unreadLabels.add(label);
+    return { ...fields, foundOn: foundOn.get(slug), path: `/communities/${slug}` };
   });
 
   // 4. The home page states how many communities there are. Reading fewer
@@ -123,6 +141,10 @@ export async function scrapeBellhaven({ baseUrl, fetchText = async (url) => (awa
   return {
     listings,
     siteContext,
-    checks: { directoryPages: first.pages, directoryStated: first.stated, directoryRead: cards.size, announcedOnly, statedTotal, total: listings.length },
+    checks: {
+      directoryPages: first.pages, directoryStated: first.stated, directoryRead: cards.size, announcedOnly, statedTotal, total: listings.length,
+      // Only present when there is something to say, so a normal check reads the same as before.
+      ...(unreadLabels.size ? { unreadLabels: [...unreadLabels].sort() } : {}),
+    },
   };
 }

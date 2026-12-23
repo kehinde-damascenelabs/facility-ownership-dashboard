@@ -14,6 +14,7 @@ export async function runCheck({ operator, readSite, crm, store, trigger, target
   const runId = store.startRun({ operator: operator.key, trigger, target });
   if (runId === null) return { status: 'busy', error: 'A check is already running.' };
   try {
+    const decisionsAtStart = store.lastDecisionId(operator.key);
     // Say which source failed, so a failed run can be acted on.
     const from = (source) => (error) => { throw new Error(`${source}: ${error.message}`); };
     const [site, accounts, contacts] = await Promise.all([
@@ -29,9 +30,9 @@ export async function runCheck({ operator, readSite, crm, store, trigger, target
     evaluate({ operator, ...snapshot });
 
     const before = store.getSnapshot(operator.key);
-    const previousOpen = before ? openKeys(buildState({ operator, snapshot: before, decisions: store.decisions(operator.key) })) : new Set();
-    store.completeRun(runId, operator.key, snapshot, {});
-    const state = buildState({ operator, snapshot: store.getSnapshot(operator.key), decisions: store.decisions(operator.key) });
+    const previousOpen = before ? openKeys(buildState({ operator, snapshot: before, decisions: store.decisions(operator.key), target })) : new Set();
+    store.completeRun(runId, operator.key, snapshot, {}, { unlessWrittenAfter: decisionsAtStart });
+    const state = buildState({ operator, snapshot: store.getSnapshot(operator.key), decisions: store.decisions(operator.key), target });
     const nowOpen = openKeys(state);
     const summary = {
       listings: site.listings.length, site: site.checks, facilityAccounts: state.counts.facilityAccounts, contacts: contacts.length,

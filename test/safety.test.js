@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { createCrmClient, WriteBlockedError } from '../src/crm/client.js';
-import { loadConfig, describeMode } from '../src/config.js';
-import { world, fakeSite, seededSimulator, liveClient, testConfig, find } from './helpers/world.js';
+import { loadConfig, describeMode, configProblems } from '../src/config.js';
+import { request } from '../src/http.js';
+import { world, fakeSite, seededSimulator, liveClient, directFetch, testConfig, find } from './helpers/world.js';
 
 const decide = (app, key, decision = 'approve', reason = '') => app.decide({ key, fingerprint: find(app.getState(), key).fingerprint, decision, reason });
 
@@ -109,4 +110,117 @@ test('an empty simulator refuses to run a check and says how to fill it', async 
   const result = await app.runCheckNow('manual');
   assert.equal(result.status, 'failed');
   assert.match(result.error, /npm run sim:seed/);
+});
+
+// ---- the live-write switch, through the app's own wiring ----
+
+// No client is handed in here: the app builds the live client itself, from the
+// configuration, exactly as it does when started for real.
+async function liveApp(t, liveWritesEnabled) {
+  const data = world();
+  const log = [];
+  const config = testConfig({ target: 'live', liveWritesEnabled, liveCrm: { baseUrl: 'https://crm.invalid/api/v1', token: 'test-token' } });
+  const app = await createApp(config, { crmFetch: directFetch(seededSimulator(data), log), fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  assert.equal((await app.runCheckNow('manual')).status, 'ok');
+  return { app, sent: () => log.filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path}`) };
+}
+
+test('with the switch off, the app\'s own live client cannot send a write', async (t) => {
+  const { app, sent } = await liveApp(t, false);
+  assert.equal(app.crm.allowWrites, false);
+  assert.equal(app.mode.key, 'live-readonly');
+  assert.equal((await decide(app, 'phone|A-GOSHEN')).apply.status, 'not_sent');
+  assert.equal((await decide(app, 'parent|A-TIFFIN')).apply.status, 'not_sent');
+  assert.deepEqual(sent(), []);
+});
+
+test('with the switch on, one approval sends exactly its own write', async (t) => {
+  const { app, sent } = await liveApp(t, true);
+  assert.equal(app.crm.allowWrites, true);
+  assert.equal(app.mode.key, 'live-writes');
+  assert.deepEqual(sent(), [], 'starting and checking sends nothing');
+  assert.equal((await decide(app, 'phone|A-GOSHEN')).apply.status, 'applied');
+  assert.deepEqual(sent(), ['PATCH /api/v1/accounts/A-GOSHEN']);
+});
+
+// ---- the token never reaches a message ----
+
+const TOKEN = 'tok-SECRET-0123456789';
+
+test('an error from the network library is never passed on, because it can quote a header', async () => {
+  const fetchImpl = async () => { throw new TypeError(`Headers.append: "Bearer ${TOKEN}" is an invalid header value.`); };
+  const failure = await request('https://crm.invalid/api/v1/accounts', { headers: { Authorization: `Bearer ${TOKEN}` }, fetchImpl, retries: 0, secrets: [TOKEN] }).catch((e) => e);
+  assert.ok(!failure.message.includes(TOKEN));
+  assert.ok(!failure.message.includes('crm.invalid'), 'nor the address');
+  assert.match(failure.message, /^GET \/api\/v1\/accounts could not be reached \(the address or a request header is not valid; check the settings\)$/);
+});
+
+test('an error page that repeats the token or the address back is blanked before it is shown', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 401, text: async () => `Bad credentials: Bearer ${TOKEN} for https://crm.invalid/api` });
+  const failure = await request('https://crm.invalid/api/v1/me', { fetchImpl, secrets: [TOKEN] }).catch((e) => e);
+  assert.ok(!failure.message.includes(TOKEN));
+  assert.ok(!failure.message.includes('crm.invalid'));
+  assert.match(failure.message, /^GET \/api\/v1\/me answered 401: Bad credentials: Bearer \[hidden\] for https:\/\/\[hidden\]\/api$/);
+});
+
+test('a refused connection is described by its code, without the address', async () => {
+  const fetchImpl = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 203.0.113.9:443'), { code: 'ECONNREFUSED' }) }); };
+  const failure = await request('https://crm.invalid/api/v1/accounts', { fetchImpl, retries: 0 }).catch((e) => e);
+  assert.equal(failure.message, 'GET /api/v1/accounts could not be reached (ECONNREFUSED)');
+});
+
+// ---- settings are checked before anything runs ----
+
+test('settings problems name the setting and never repeat its value', () => {
+  const problems = (env, needs) => configProblems(loadConfig(env), needs);
+  const good = { BELLHAVEN_SITE_URL: 'https://site.invalid', CRM_API_BASE: 'https://crm.invalid/api/v1', CRM_API_TOKEN: TOKEN };
+  assert.deepEqual(problems(good, { liveCrm: true }), []);
+  assert.deepEqual(problems({ BELLHAVEN_SITE_URL: 'https://site.invalid' }), [], 'the simulator needs no CRM settings to run a check');
+
+  // The values straight out of .env.example are not accepted as real ones.
+  const example = problems({ BELLHAVEN_SITE_URL: 'https://example.com', CRM_API_BASE: 'https://example.com/api/v1', CRM_API_TOKEN: 'CHANGE_ME' }, { liveCrm: true });
+  assert.equal(example.length, 3);
+  assert.ok(example.every((p) => /still holds the example value/.test(p)));
+
+  assert.match(problems({}, { liveCrm: true }).join(' | '), /BELLHAVEN_SITE_URL is not set.*CRM_API_BASE is not set.*CRM_API_TOKEN is not set/);
+  assert.match(problems({ ...good, CRM_API_BASE: 'crm.invalid/api/v1' }, { liveCrm: true })[0], /^CRM_API_BASE is not a web address/);
+  assert.match(problems({ ...good, CRM_API_BASE: 'http://crm.invalid/api/v1' }, { liveCrm: true })[0], /^CRM_API_BASE must start with https:\/\/, because the API token is sent/);
+  assert.deepEqual(problems({ ...good, CRM_API_BASE: 'http://127.0.0.1:8123/api/v1' }, { liveCrm: true }), [], 'this computer may use http');
+  assert.match(problems({ ...good, PORT: 'abc' })[0], /^PORT must be a whole number/);
+  assert.match(problems({ ...good, SIM_PORT: '70000' })[0], /^SIM_PORT must be a whole number/);
+
+  const broken = problems({ ...good, CRM_API_TOKEN: `${TOKEN}\n` }, { liveCrm: true });
+  assert.match(broken[0], /^CRM_API_TOKEN contains a space, a line break/);
+  assert.ok(!broken.join(' ').includes(TOKEN), 'the token is not repeated');
+  assert.ok(!problems({ ...good, CRM_API_BASE: 'http://private-host.invalid/x' }, { liveCrm: true }).join(' ').includes('private-host'), 'nor an address');
+});
+
+test('the live CRM needs its settings; a check against the simulator does not ask for them', () => {
+  const live = loadConfig({ CRM_TARGET: 'live', BELLHAVEN_SITE_URL: 'https://site.invalid' });
+  assert.equal(configProblems(live).length, 2);
+});
+
+// ---- the simulated CRM is closed to everything but the dashboard that started it ----
+
+test('the simulated CRM refuses requests without its own token or from another host name', async (t) => {
+  const data = world();
+  const app = await createApp(testConfig(), { simulator: seededSimulator(data), fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  const base = app.sim.browserUrl;
+  assert.equal((await fetch(`${base}api/v1/accounts`)).status, 401, 'no token');
+  assert.equal((await fetch(`${base}api/v1/accounts`, { headers: { Authorization: 'Bearer simulator-token' } })).status, 401, 'a guessed token');
+  const written = await fetch(`${base}api/v1/accounts/A-GOSHEN`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer simulator-token' }, body: '{"phone":"x"}' });
+  assert.equal(written.status, 401);
+  assert.equal((await fetch(`${base}api/v1/accounts`, { headers: { Authorization: `Bearer ${app.sim.token}` } })).status, 200, 'the token of this run');
+  assert.match(app.sim.token, /^[0-9a-f]{48}$/);
+
+  const { default: http } = await import('node:http');
+  const viaHost = (host) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: new URL(base).port, path: '/', headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(await viaHost('evil.invalid'), 403);
+  assert.equal(await viaHost(`127.0.0.1:${new URL(base).port}`), 200);
 });

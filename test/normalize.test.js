@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normStreet, normName, normPhone, normPerson, isPoBox, distinctivePhrase } from '../src/match/normalize.js';
-import { signals, linkStrength } from '../src/match/link.js';
+import { signals, linkStrength, describeBasis } from '../src/match/link.js';
 
 test('street spellings that mean the same thing compare equal', () => {
   assert.equal(normStreet('12 Quarry Road West'), normStreet('12 Quarry Rd W'));
@@ -27,7 +27,7 @@ test('phones, people and PO boxes', () => {
   assert.equal(distinctivePhrase('Bellhaven at Union Square', ['bellhaven']), 'union square');
 });
 
-test('identity rule: an address alone is a candidate, never a link', () => {
+test('identity rule: one kind of evidence is a question, two are a link', () => {
   const listing = { name: 'Bellhaven of Port Clinton', street: '40 Heron Point Dr', city: 'Port Clinton', state: 'OH', zip: '44004', phone: '(555) 010-0004', administrator: 'Pat Same' };
   const at = (name, street, phone) => ({ name, billing_street: street, billing_city: 'Port Clinton', billing_state: 'OH', billing_zip: '44004', phone });
   assert.equal(linkStrength(signals(listing, at('Harborview Nursing & Rehab of Port Clinton', '40 Heron Point Drive', '(555) 030-0004'))), 'candidate');
@@ -35,6 +35,17 @@ test('identity rule: an address alone is a candidate, never a link', () => {
   assert.equal(linkStrength(signals(listing, at('Old Name', '40 Heron Point Dr', '(555) 010-0004'))), 'linked', 'address and phone');
   assert.equal(linkStrength(signals(listing, at('Old Name', '40 Heron Point Dr', ''), [{ name: 'Pat Same' }])), 'linked', 'address and administrator');
   assert.equal(linkStrength(signals(listing, at('Bellhaven of Port Clinton', 'PO Box 1', '(555) 010-0004'))), 'linked', 'name in the same city and phone');
-  assert.equal(linkStrength(signals(listing, at('Bellhaven of Port Clinton', 'PO Box 1', '(555) 030-0004'))), null, 'a name alone is nothing');
+  assert.equal(linkStrength(signals(listing, at('Bellhaven of Port Clinton', 'PO Box 1', '(555) 030-0004'))), 'candidate', 'the same name in the same city is a question, not a link and not nothing');
+  assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', '(555) 010-0004'))), 'candidate', 'the published phone alone is a question');
+  assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', ''), [{ name: 'Pat Same' }])), 'candidate', 'the published administrator in the same city is a question');
+  assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', '(555) 030-0004'))), null, 'nothing in common');
   assert.equal(linkStrength(signals(listing, { ...at('Bellhaven of Port Clinton', '40 Heron Point Dr', ''), billing_state: 'CO', billing_city: 'Denver', billing_zip: '80000' })), null, 'same name in another state');
+  assert.equal(linkStrength(signals(listing, { ...at('Old Name', '9 Other Way', ''), billing_state: 'CO', billing_city: 'Denver' }, [{ name: 'Pat Same' }])), null, 'a person of the same name in another city');
+});
+
+test('the reason for a link says when the name only matches after spelling is set aside', () => {
+  const s = { name: true, address: true, phone: false, administrator: false };
+  assert.equal(describeBasis(s), 'Name and street address match the website');
+  assert.equal(describeBasis(s, { nameWritten: true }), 'Name (written differently) and street address match the website');
+  assert.equal(describeBasis({ address: true }), 'Street address matches the website');
 });

@@ -3,11 +3,13 @@
 // The rule is deliberately small so it can be read out loud:
 //   LINKED    street address matches AND (name OR phone OR administrator matches)
 //   LINKED    name matches in the same city AND (phone OR administrator matches)
-//   CANDIDATE street address matches and nothing else does
+//   CANDIDATE exactly one kind of evidence: the street address, the name in the
+//             same city, the phone, or the administrator in the same city
 //
 // A candidate is a question for the reviewer. It never justifies a change by
-// itself. The account's current parent is not used as evidence, because the
-// parent is the thing under review.
+// itself, and while it is open no new account is proposed for the listing. The
+// account's current parent is not used as evidence, because the parent is the
+// thing under review.
 import { normStreet, normName, normPhone, normPerson, sameText } from './normalize.js';
 
 export function signals(listing, account, contacts = []) {
@@ -27,14 +29,18 @@ export function signals(listing, account, contacts = []) {
 export function linkStrength(s) {
   if (s.address && (s.name || s.phone || s.administrator)) return 'linked';
   if (s.name && s.sameCity && (s.phone || s.administrator)) return 'linked';
-  if (s.address) return 'candidate';
+  if (s.address || (s.name && s.sameCity) || s.phone || (s.administrator && s.sameCity)) return 'candidate';
   return null;
 }
 
-// Plain-English statement of why a record is linked, shown beside every proposal.
-export function describeBasis(s) {
+// How many independent kinds of evidence tie the record to the listing.
+export const evidenceCount = (s) => ['name', 'address', 'phone', 'administrator'].filter((k) => s[k]).length;
+
+// Plain-English statement of what matches, shown beside every proposal.
+// nameWritten: the names are the same once spelling variants are set aside.
+export function describeBasis(s, { nameWritten = false } = {}) {
   const parts = [];
-  if (s.name) parts.push('name');
+  if (s.name) parts.push(nameWritten ? 'name (written differently)' : 'name');
   if (s.address) parts.push('street address');
   if (s.phone) parts.push('phone');
   if (s.administrator) parts.push('administrator');

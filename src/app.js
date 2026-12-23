@@ -1,7 +1,7 @@
 // Wires the parts together. The dashboard, the scheduled check and the tests
 // all build the app through this one function, so they run the same code.
 import { createCrmClient } from './crm/client.js';
-import { CrmSimulator, SIMULATOR_TOKEN } from './crm/simulator.js';
+import { CrmSimulator } from './crm/simulator.js';
 import { describeMode } from './config.js';
 import { openStore } from './review/store.js';
 import { buildState } from './review/state.js';
@@ -18,7 +18,8 @@ export class UserError extends Error {
   }
 }
 
-export async function createApp(config, { simPort = config.simPort, simulator = null, fetchText, crm: crmOverride = null } = {}) {
+// crmFetch is for tests only: it stands in for the network under the live CRM client.
+export async function createApp(config, { simPort = config.simPort, simulator = null, fetchText, crm: crmOverride = null, crmFetch } = {}) {
   const operator = config.operator;
   const store = openStore(config.dbPath);
   const mode = describeMode(config);
@@ -27,12 +28,21 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
 
   if (config.target === 'simulator') {
     sim = simulator ?? new CrmSimulator({ storePath: config.simStorePath });
-    const port = await sim.listen(simPort);
+    let port;
+    try {
+      port = await sim.listen(simPort);
+    } catch (error) {
+      store.close();
+      if (error.code === 'EADDRINUSE') throw new UserError(500, `Port ${simPort} (SIM_PORT) is already in use. The dashboard may already be running. Close it, or set SIM_PORT to a free port.`);
+      throw error;
+    }
     // Writes are allowed here because this address is always this computer.
-    crm = createCrmClient({ baseUrl: `http://127.0.0.1:${port}/api/v1`, token: SIMULATOR_TOKEN, allowWrites: true, label: 'simulated CRM' });
+    // The token is made up when the simulator starts and never leaves this process.
+    crm = createCrmClient({ baseUrl: `http://127.0.0.1:${port}/api/v1`, token: sim.token, allowWrites: true, label: 'simulated CRM' });
     sim.browserUrl = `http://127.0.0.1:${port}/`;
   } else if (!crm) {
-    crm = createCrmClient({ baseUrl: config.liveCrm.baseUrl, token: config.liveCrm.token, allowWrites: config.liveWritesEnabled, label: 'live CRM' });
+    // The one place the live-write switch takes effect.
+    crm = createCrmClient({ baseUrl: config.liveCrm.baseUrl, token: config.liveCrm.token, allowWrites: config.liveWritesEnabled, label: 'live CRM', ...(crmFetch ? { fetchImpl: crmFetch } : {}) });
   }
 
   // One thing at a time: a check and a decision never interleave.
@@ -65,7 +75,9 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     return runCheck({ operator, readSite, crm, store, trigger, target: config.target });
   });
 
-  const decide = ({ key, fingerprint, decision, reason }) => exclusive(async () => {
+  const decide = (input) => exclusive(async () => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new UserError(400, 'A decision needs an item, its fingerprint and a decision.');
+    const { key, fingerprint, decision, reason } = input;
     const item = readState().items.find((i) => i.key === key);
     if (!item) throw new UserError(404, 'That item no longer exists. Refresh the page.');
     if (item.fingerprint !== fingerprint) throw new UserError(409, 'The evidence for this item changed since it was shown. Refresh and review it again.');
@@ -85,7 +97,12 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     if (decision === 'approve') {
       if (LOCAL_ACTIONS.has(item.action.type)) apply = { status: 'local', steps: ['Recorded locally. No CRM change is involved.'] };
       else if (!crm.allowWrites) apply = { status: 'not_sent', steps: ['Writes to the live CRM are switched off. Nothing was sent.'] };
-      else apply = await applyAction(item.action, crm);
+      else {
+        // Records that earlier attempts of this same approval created, so a
+        // create is never sent a second time.
+        const priorCreated = store.decisions(operator.key).filter((d) => d.item_key === key && d.target === config.target).flatMap((d) => d.apply_detail?.created ?? []);
+        apply = await applyAction(item.action, crm, { priorCreated });
+      }
     }
     const { records, ...log } = apply;
     const { status, decision: _d, previous, reopened, ...shown } = item;

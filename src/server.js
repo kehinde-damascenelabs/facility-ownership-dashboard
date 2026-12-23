@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
+import { loadConfig, settingsAreUsable } from './config.js';
 import { createApp, UserError } from './app.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -65,11 +65,42 @@ export function createServer(app) {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+async function main() {
   const config = loadConfig();
+  if (!settingsAreUsable(config)) return 1;
   const app = await createApp(config);
-  createServer(app).listen(config.port, '127.0.0.1', () => {
-    console.log(`Dashboard: http://127.0.0.1:${config.port}/  (${app.mode.label})`);
-    if (app.sim) console.log(`Simulated CRM browser: ${app.sim.browserUrl}${app.sim.isSeeded ? '' : '  (empty: run "npm run sim:seed")'}`);
+  const server = createServer(app);
+
+  // Closing properly on Ctrl+C lets the database finish what it was writing.
+  let closing = false;
+  const shutDown = async () => {
+    if (closing) return;
+    closing = true;
+    server.close();
+    server.closeAllConnections?.();
+    await app.close().catch(() => {});
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, shutDown);
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(config.port, '127.0.0.1', resolve);
+  }).catch(async (error) => {
+    await app.close().catch(() => {});
+    if (error.code === 'EADDRINUSE') throw new UserError(500, `Port ${config.port} (PORT) is already in use. The dashboard may already be running. Close it, or set PORT to a free port.`);
+    throw error;
   });
+  console.log(`Dashboard: http://127.0.0.1:${server.address().port}/  (${app.mode.label})`);
+  if (app.sim) console.log(`Simulated CRM browser: ${app.sim.browserUrl}${app.sim.isSeeded ? '' : '  (empty: run "npm run sim:seed")'}`);
+  return 0;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  try {
+    const code = await main();
+    if (code) process.exitCode = code;
+  } catch (error) {
+    console.error(`Could not start: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

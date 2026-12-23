@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
+import http from 'node:http';
 import { createServer } from '../src/server.js';
 import { world, fakeSite, seededSimulator, testConfig, find } from './helpers/world.js';
 
@@ -23,8 +24,35 @@ test('the dashboard serves its page and its state', async (t) => {
   const state = await (await fetch(base + '/api/state')).json();
   assert.equal(state.hasSnapshot, false);
   assert.equal(state.mode.key, 'simulator');
-  assert.equal((await fetch(base + '/../package.json')).status, 404);
-  assert.equal((await fetch(base + '/%2e%2e/package.json')).status, 404);
+});
+
+// fetch() tidies a path before sending it, so these go out as raw requests.
+const raw = (base, path, headers = {}) => new Promise((resolve, reject) => {
+  const { hostname, port } = new URL(base);
+  const req = http.request({ host: hostname, port, path, headers }, (res) => {
+    let body = '';
+    res.on('data', (chunk) => { body += chunk; });
+    res.on('end', () => resolve({ status: res.statusCode, body }));
+  });
+  req.on('error', reject);
+  req.end();
+});
+
+test('files outside the dashboard\'s own folder are never served', async (t) => {
+  const { base } = await start(t);
+  for (const path of ['/../package.json', '/..%2fpackage.json', '/%2e%2e/package.json', '/../src/config.js', '/..\\package.json', '/app.js/../../package.json']) {
+    const res = await raw(base, path);
+    assert.equal(res.status, 404, path);
+    assert.ok(!res.body.includes('facility-ownership-review'), path);
+  }
+  assert.equal((await raw(base, '/app.js')).status, 200, 'its own files are');
+});
+
+test('a request addressed to another host name is refused', async (t) => {
+  const { base } = await start(t);
+  assert.equal((await raw(base, '/api/state', { Host: 'evil.invalid' })).status, 403);
+  assert.equal((await raw(base, '/', { Host: 'evil.invalid:4320' })).status, 403);
+  assert.equal((await raw(base, '/api/state', { Host: `localhost:${new URL(base).port}` })).status, 200);
 });
 
 test('Run Check and a decision work over HTTP', async (t) => {
@@ -56,4 +84,10 @@ test('bad input gets a clear answer, not a crash', async (t) => {
   const noReason = await post('/api/decide', { key: 'phone|A-GOSHEN', fingerprint: 'x', decision: 'reject' });
   assert.equal(noReason.status, 409);
   assert.match((await noReason.json()).error, /evidence for this item changed/);
+  // Valid JSON that is not an object used to crash the request.
+  for (const body of [null, [], 'text', 7]) {
+    const res = await post('/api/decide', body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match((await res.json()).error, /needs an item, its fingerprint and a decision/);
+  }
 });

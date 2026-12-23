@@ -13,7 +13,7 @@
 //   none    the evidence is not enough for a recommendation; a person decides
 //   wait    cannot be acted on until another item has been applied
 import { createHash } from 'node:crypto';
-import { signals, linkStrength, describeBasis } from './link.js';
+import { signals, linkStrength, describeBasis, evidenceCount } from './link.js';
 import { normStreet, normName, normPhone, normPerson, isPoBox, sameText, distinctivePhrase } from './normalize.js';
 
 const fingerprint = (material) => createHash('sha256').update(JSON.stringify(material)).digest('hex').slice(0, 16);
@@ -27,6 +27,11 @@ const contactLabel = (c) => `${c.name} (${c.title || 'no title'})`;
 // The billing rule from the CRM procedure: an account with revenue history AND
 // an unpaid balance must be kept as it is when its facility changes owner.
 export const hasBillingHold = (a) => Number(a.lifetime_revenue) > 0 && Number(a.outstanding_ar) > 0;
+
+// The note the tool adds when it flags an account that is not on the website.
+// The same text is looked for later, to tell the tool's own flag from a flag
+// someone set for another reason.
+export const notListedNote = (operator) => `Not on the ${operator.name} website. Operator unverified; confirm before outreach.`;
 
 const UNVERIFIED_WRITE = "The CRM's published API description does not list the fields this write needs. It is proven against the local simulated CRM; the first authorised live write must be read back to confirm it.";
 
@@ -79,7 +84,7 @@ export function compareFields(listing, account, contacts, operator, operatorPare
   const unmapped = listing.care.filter((offering) => !operator.careTypeMap[offering]);
   const mapped = listing.care.map((offering) => operator.careTypeMap[offering]).filter(Boolean);
   let careResult = 'differ';
-  let careNote = '';
+  let careNote = mapped.length > 1 ? 'The CRM value matches none of the published offerings' : '';
   if (unmapped.length) {
     careResult = 'uncertain';
     careNote = `No CRM equivalent is configured for "${unmapped.join('", "')}"`;
@@ -163,19 +168,32 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     items.push({ evidence: [], caveat: null, waitingOn: null, valueLabels: ['CRM', 'Website'], ...rest, fingerprint: fingerprint(material) });
   };
 
-  const score = (r) => ['name', 'address', 'phone', 'administrator'].filter((k) => r.sig[k]).length;
+  const score = (r) => evidenceCount(r.sig);
+  // Which of several linked records is the one to keep: most evidence first,
+  // then a record that is still Active, then one already under the operator.
   const rank = (x, y) => score(y) - score(x)
+    || (y.a.status === 'Active') - (x.a.status === 'Active')
     || (y.a.parent_id === operatorParentId) - (x.a.parent_id === operatorParentId)
     || contactsOf(y.a.account_id).length - contactsOf(x.a.account_id).length
     || x.a.account_id.localeCompare(y.a.account_id);
 
-  for (const listing of listings) {
-    const facility = { facilityKey: listing.id, facilityName: listing.name, facilityPlace: `${listing.city}, ${listing.state}`, listingId: listing.id };
+  // What a non-linked record has in common with a listing, in words.
+  const sharedWith = (r) => {
+    if (r.similarName) return 'has a similar name in the same city';
+    const parts = [];
+    if (r.sig.address) parts.push('street address');
+    if (r.sig.name) parts.push('name');
+    if (r.sig.phone) parts.push('phone');
+    if (r.sig.administrator) parts.push('administrator');
+    return `shares the ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]}`;
+  };
+
+  // Step 1. The evidence between every listing and every account in use.
+  const tables = listings.map((listing) => {
     const rows = active.map((a) => {
       const sig = signals(listing, a, contactsOf(a.account_id));
       return { a, sig, strength: linkStrength(sig) };
     });
-
     // A record elsewhere in the same city whose name contains the community's
     // own name is worth a question when nothing else is linked.
     if (!rows.some((r) => r.strength === 'linked')) {
@@ -189,7 +207,6 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         }
       }
     }
-
     // A reviewer's ruling on a candidate replaces the missing evidence.
     for (const r of rows) {
       if (r.strength !== 'candidate') continue;
@@ -198,6 +215,36 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (ruling?.ruling === 'same') { r.strength = 'linked'; r.confirmed = ruling; }
       if (ruling?.ruling === 'different') { r.strength = 'ruled_out'; r.ruledOut = ruling; }
     }
+    return rows;
+  });
+
+  // Step 2. One CRM record stands for at most one community. If a record is
+  // linked to two listings, the listing it matches on more points keeps it and
+  // the other listing gets a question instead of a second set of proposals.
+  const claims = new Map();
+  tables.forEach((rows, index) => {
+    for (const r of rows) {
+      if (r.strength !== 'linked') continue;
+      if (!claims.has(r.a.account_id)) claims.set(r.a.account_id, []);
+      claims.get(r.a.account_id).push({ r, index });
+    }
+  });
+  for (const [accountId, list] of claims) {
+    if (list.length < 2) continue;
+    list.sort((x, y) => score(y.r) - score(x.r) || !!x.r.confirmed - !!y.r.confirmed || x.index - y.index);
+    for (const { r, index } of list.slice(1)) {
+      r.strength = 'candidate';
+      r.candidate = true;
+      r.confirmed = null;
+      r.contested = listings[list[0].index];
+      const ruling = identity.get(`${listings[index].id}|${accountId}`);
+      if (ruling?.ruling === 'different') { r.strength = 'ruled_out'; r.ruledOut = ruling; }
+    }
+  }
+
+  listings.forEach((listing, listingIndex) => {
+    const facility = { facilityKey: listing.id, facilityName: listing.name, facilityPlace: `${listing.city}, ${listing.state}`, listingId: listing.id };
+    const rows = tables[listingIndex];
 
     const linked = rows.filter((r) => r.strength === 'linked');
     const candidates = rows.filter((r) => r.candidate);
@@ -211,7 +258,10 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     const extras = others.slice(1);
     const basisOf = (r) => (r.confirmed
       ? `Confirmed as this community by the reviewer: ${r.confirmed.reason}`
-      : `${describeBasis(r.sig)}.`);
+      : `${describeBasis(r.sig, { nameWritten: r.sig.name && !sameText(listing.name, r.a.name) })}.`);
+    const candidateBasis = (r) => (r.contested ? `${describeBasis(r.sig)}, but it is already linked to ${r.contested.name}.`
+      : r.similarName ? 'Similar name in the same city. Nothing else matches.'
+        : `${describeBasis(r.sig)}; nothing else does.`);
 
     comparisons[listing.id] = {
       listing,
@@ -219,7 +269,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         account: r.a,
         contacts: contactsOf(r.a.account_id),
         role: held.includes(r) ? 'kept for billing' : r === primary ? 'linked' : extras.includes(r) ? 'duplicate' : r.strength === 'ruled_out' ? 'ruled out' : 'possible match',
-        basis: r.strength === 'linked' ? basisOf(r) : r.similarName ? 'Similar name in the same city. The street address is different.' : 'Street address matches. Nothing else does.',
+        basis: r.strength === 'linked' ? basisOf(r) : candidateBasis(r),
         fields: compareFields(listing, r.a, contactsOf(r.a.account_id), operator, operatorParentId),
       })),
     };
@@ -229,7 +279,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     if (primary) {
       const a = primary.a;
       const fields = compareFields(listing, a, contactsOf(a.account_id), operator, operatorParentId);
-      differences = fields.filter((f) => !['agree', 'na'].includes(f.result)).length;
+      // A record that is not Active counts as a difference too, so it is never shown as "all fields agree".
+      differences = fields.filter((f) => !['agree', 'na'].includes(f.result)).length + (a.status === 'Active' ? 0 : 1);
       note(a.account_id, { link: 'linked', role: 'linked', listingId: listing.id, listingName: listing.name, differences });
       const base = { ...facility, accountId: a.account_id, accountName: a.name, basis: basisOf(primary) };
       const row = Object.fromEntries(fields.map((f) => [f.field, f]));
@@ -312,9 +363,27 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           title: row.care.result === 'partial' ? 'Website lists more care offerings than the CRM can hold' : 'Care type differs',
           crmValue: row.care.crm, siteValue: row.care.site,
           evidence: row.care.note ? [{ tone: row.care.result === 'partial' ? 'info' : 'unknown', text: `${row.care.note}.` }] : [],
-          effect: single ? `Change care_type to "${row.care.mapped[0]}".` : 'No CRM change. The care_type field holds a single value, so the extra offering stays visible here only.',
+          effect: single ? `Change care_type to "${row.care.mapped[0]}".`
+            : row.care.result === 'partial' ? 'No CRM change. The care_type field holds a single value and it matches one of the published offerings, so the other offering stays visible here only.'
+              : row.care.result === 'uncertain' ? 'No CRM change is proposed. The website wording has no configured CRM equivalent, so a person decides what the field should say.'
+                : 'No CRM change is proposed. The website lists several offerings and the CRM value matches none of them. The field holds one value, so a person chooses which.',
           action: single ? { type: 'update_account', accountId: a.account_id, set: { care_type: row.care.mapped[0] }, expect: { care_type: a.care_type } } : { type: 'none' },
           material: ['care', a.account_id, a.care_type, listing.care, row.care.result],
+        });
+      }
+      if (a.status !== 'Active') {
+        // The way back from a "Needs Review" flag: the community is listed (again).
+        const ownFlag = a.status === 'Needs Review' && String(a.note ?? '').includes(notListedNote(operator));
+        add({
+          ...base, key: `status|${a.account_id}`, kind: 'status', stance: ownFlag ? 'change' : 'none',
+          title: 'Listed on the website, not Active in the CRM',
+          crmValue: a.status, siteValue: 'Listed as a current community',
+          evidence: [ownFlag
+            ? { tone: 'info', text: 'Its note shows this tool flagged it when it was missing from the website. It is listed now, so the reason for the flag is gone.' }
+            : { tone: 'unknown', text: `Nothing in the record says why it is ${a.status}. The website shows the operator advertises the community today. It does not show whether the account should be worked.` }],
+          effect: `Set status to "Active". ${ownFlag ? 'The note stays on the record as history.' : 'Nothing else on the account changes.'}`,
+          action: { type: 'update_account', accountId: a.account_id, set: { status: 'Active' }, expect: { status: a.status } },
+          material: ['status', a.account_id, a.status, ownFlag],
         });
       }
     }
@@ -323,15 +392,42 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     for (const r of held) {
       const a = r.a;
       note(a.account_id, { link: 'linked', role: 'kept for billing', listingId: listing.id, listingName: listing.name, differences: 1 });
-      const spec = newAccountSpec(listing, operator, operatorParentId);
-      add({
+      const billing = { tone: 'info', text: `Billing check: lifetime revenue ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}. Both are present, so this account, its parent and its billing history are kept.` };
+      const common = {
         ...facility, accountId: a.account_id, accountName: a.name, basis: basisOf(r),
-        key: `parent|${a.account_id}`, kind: 'parent', stance: 'change',
+        key: `parent|${a.account_id}`, kind: 'parent',
         title: 'Ownership change on an account with billing history',
         crmValue: parentLabel(a), siteValue: operator.name,
+      };
+      // The community's account under the operator may exist already. Then
+      // nothing is created: the kept account is only pointed at it.
+      if (primary && primary.a.parent_id === operatorParentId) {
+        add({
+          ...common, stance: 'change',
+          evidence: [billing, { tone: 'agree', text: `An account for this community already exists under ${operator.name}: ${primary.a.name} (${primary.a.account_id}). Nothing is created.` }],
+          effect: `Set chow_current_account on this account to ${primary.a.account_id} (${primary.a.name}). This account keeps its parent (${parentLabel(a)}), its status and its billing history. No account is created, because the one under ${operator.name} already exists.`,
+          action: { type: 'update_account', accountId: a.account_id, set: { chow_current_account: primary.a.account_id }, expect: { chow_current_account: '', parent_id: a.parent_id }, requireBillingHold: true },
+          material: ['parent', a.account_id, a.parent_id, operatorParentId, 'chow-link', primary.a.account_id],
+        });
+        continue;
+      }
+      if (primary) {
+        add({
+          ...common, stance: 'wait',
+          evidence: [billing],
+          waitingOn: `Waiting for the parent of ${primary.a.name} (${primary.a.account_id}) to be corrected. That record then becomes the account this one points to.`,
+          effect: `Once ${primary.a.name} is under ${operator.name}: set chow_current_account on this account to it. This account keeps its parent, its status and its billing history, and no account is created.`,
+          action: { type: 'none' },
+          material: ['parent', a.account_id, a.parent_id, operatorParentId, 'chow-wait', primary.a.account_id],
+        });
+        continue;
+      }
+      const spec = newAccountSpec(listing, operator, operatorParentId);
+      add({
+        ...common, stance: 'change',
         evidence: [
-          { tone: 'info', text: `Billing check: lifetime revenue ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}. Both are present, so this account, its parent and its billing history are kept.` },
-          { tone: 'info', text: 'The published phone goes on the new account. This account keeps its own phone and contacts.' },
+          billing,
+          { tone: 'info', text: `The published phone (${listing.phone || 'none published'}) goes on the new account. This account keeps its own phone (${a.phone || 'none'}) and its contacts.` },
         ],
         effect: `1. Create a new account "${listing.name}" under ${operator.name} with the published address, care type and phone. 2. Set chow_current_account on this account to the new account's ID. This account keeps its parent (${parentLabel(a)}), its status and its billing history. If a matching account already exists under ${operator.name} it is reused, so a retry cannot create a second one.`,
         caveat: UNVERIFIED_WRITE,
@@ -363,7 +459,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ...(lonely.length ? [{ tone: 'info', text: `${lonely.map(contactLabel).join('; ')} is attached only to this record. Moving that contact is a separate decision below.` }] : []),
         ],
         effect: `Set duplicate_of_account on this record to ${primary.a.account_id} (${primary.a.name}) and set its status to Inactive. Nothing is deleted: the record, its phone and its contacts stay in the CRM.`,
-        action: { type: 'update_account', accountId: a.account_id, set: { duplicate_of_account: primary.a.account_id, status: 'Inactive' }, expect: { duplicate_of_account: '' } },
+        // requireNoBalance: the write stops if an unpaid balance appeared after the review.
+        action: { type: 'update_account', accountId: a.account_id, set: { duplicate_of_account: primary.a.account_id, status: 'Inactive' }, expect: { duplicate_of_account: '' }, ...(balance ? {} : { requireNoBalance: true }) },
         material: ['duplicate', a.account_id, primary.a.account_id, proven, balance, tie],
       });
       for (const c of lonely) {
@@ -385,7 +482,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     for (const r of candidates) {
       const a = r.a;
       if (r.strength === 'candidate') note(a.account_id, { link: 'possible', role: 'possible match', listingId: listing.id, listingName: listing.name });
-      if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name });
+      if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name, shared: sharedWith(r), ruledOutReason: r.ruledOut.reason });
       const people = contactsOf(a.account_id);
       // A sentence about the record's current parent is only context when that parent is another operator.
       const mention = a.parent_id === operatorParentId ? null : operatorMention(a, siteContext);
@@ -403,47 +500,83 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         && recordWords.filter((w) => !ownWords.includes(w)).every((w) => parentWords.includes(w));
       const onlyOperatorRecordHere = a.parent_id === operatorParentId && !anchor
         && rows.filter((x) => x.sig.address && x.a.parent_id === operatorParentId).length === 1;
+      // Every line below is worked out from the two records, never assumed.
+      const sameCity = sameText(listing.city, a.billing_city) && sameText(listing.state, a.billing_state);
+      const where = sameCity
+        ? (listing.zip === a.billing_zip ? 'Same city and ZIP.' : `Same city, different ZIP (CRM ${a.billing_zip || 'none'}, website ${listing.zip}).`)
+        : `Different city (CRM ${a.billing_city || 'none'}, ${a.billing_state || 'no state'}; website ${listing.city}, ${listing.state}).`;
+      const title = r.contested ? 'Record already linked to another community'
+        : r.sig.address ? 'Another record at this address'
+          : r.sig.name ? 'Record with the same name in this city'
+            : r.sig.phone ? 'Record with the published phone number'
+              : r.sig.administrator ? 'Record that lists the published administrator'
+                : 'Similarly named record in the same city';
+      const contested = r.contested
+        ? { tone: 'unknown', text: `This record is already linked to ${r.contested.name}, which it matches on at least as many points. One CRM record cannot stand for two communities.` }
+        : null;
       add({
         ...facility, accountId: a.account_id, accountName: a.name, basis: null,
         key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: 'none',
-        title: r.similarName ? 'Similarly named record in the same city' : 'Another record at this address',
+        title,
         crmValue: `${a.name} · ${accountAddress(a)}`, siteValue: `${listing.name} · ${listingAddress(listing)}`,
+        // A ruling on who this record is survives the corrections it unlocks:
+        // it is tied to the listing, the record and the published location.
+        identityFingerprint: fingerprint(['identity', listing.id, a.account_id, normStreet(listing.street), listing.zip]),
         evidence: [
-          r.similarName
-            ? { tone: 'differ', text: `Street address differs: the CRM has ${a.billing_street}, the website has ${listing.street}. Same city and ZIP.` }
-            : { tone: 'agree', text: 'Street address matches the website.' },
+          ...(contested ? [contested] : []),
+          r.sig.address
+            ? { tone: 'agree', text: 'Street address matches the website.' }
+            : { tone: 'differ', text: `Street address differs: the CRM has ${a.billing_street || 'none'}, the website has ${listing.street}. ${where}` },
           { tone: careAgrees ? 'agree' : 'differ', text: `Care type ${careAgrees ? 'agrees' : 'differs'}: CRM "${a.care_type || 'none'}", website "${listing.care.join('; ')}".` },
-          sameBareName
-            ? { tone: 'agree', text: `Apart from the operator's name, the two names are the same: CRM "${a.name}", website "${listing.name}".` }
-            : { tone: 'differ', text: `Name differs: CRM "${a.name}", website "${listing.name}".` },
-          { tone: 'differ', text: `Phone differs: CRM ${a.phone || 'none'}, website ${listing.phone || 'not published'}.` },
-          people.length
-            ? { tone: 'differ', text: `Its contacts do not include the published administrator: ${people.map(contactLabel).join('; ')}.` }
-            : { tone: 'unknown', text: 'It has no contacts, so the administrator cannot be compared.' },
+          r.sig.name
+            ? { tone: 'agree', text: `Name matches: CRM "${a.name}", website "${listing.name}".` }
+            : sameBareName
+              ? { tone: 'agree', text: `Apart from the operator's name, the two names are the same: CRM "${a.name}", website "${listing.name}".` }
+              : { tone: 'differ', text: `Name differs: CRM "${a.name}", website "${listing.name}".` },
+          !listing.phone
+            ? { tone: 'unknown', text: 'The website publishes no phone for this community, so the phone cannot be compared.' }
+            : r.sig.phone
+              ? { tone: 'agree', text: `Phone matches: ${listing.phone}.` }
+              : { tone: 'differ', text: `Phone differs: CRM ${a.phone || 'none'}, website ${listing.phone}.` },
+          !listing.administrator
+            ? { tone: 'unknown', text: 'The website publishes no administrator for this community, so the contacts cannot be compared.' }
+            : r.sig.administrator
+              ? { tone: 'agree', text: `Its contacts include the published administrator, ${listing.administrator}.` }
+              : people.length
+                ? { tone: 'differ', text: `Its contacts do not include the published administrator: ${people.map(contactLabel).join('; ')}.` }
+                : { tone: 'unknown', text: 'It has no contacts, so the administrator cannot be compared.' },
           onlyOperatorRecordHere
             ? { tone: 'info', text: `Already filed under ${parentLabel(a)}, and it is the only record under that parent at this address. The parent alone does not link it, because the parent is what is under review.` }
             : { tone: 'info', text: `Filed under ${parentLabel(a)}. The parent is not used as evidence because it is what is under review.` },
           ...(mention ? [{ tone: 'info', text: `Website context (${mention.page}): "${mention.sentence}" This is about the operator, not about this record.` }] : []),
           ...(anchor ? [{ tone: 'info', text: `The listing is already linked to ${anchor.a.name}. If this is the same facility, it is a duplicate of that record.` }] : []),
         ],
-        effect: `No CRM change either way. Approve records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own decision' : 'its corrections are then proposed, each as its own decision'}. Reject records that it is a different facility and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
-        action: { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
-        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName],
+        effect: r.contested
+          ? `No CRM change either way. Approve is not offered, because the record already stands for ${r.contested.name}. Reject records that it is not ${listing.name}; a new account is then proposed for this community. Mark it unresolved if the two listings may be one facility.`
+          : `No CRM change either way. Approve records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own decision' : 'its corrections are then proposed, each as its own decision'}. Reject records that it is a different facility and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
+        action: r.contested ? { type: 'none' } : { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
+        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName, ...(r.contested ? ['contested', r.contested.id] : [])],
       });
     }
 
     // 5. No account at all: propose one, unless a candidate is still open.
     if (!linked.length && !openCandidates.length) {
       const spec = newAccountSpec(listing, operator, operatorParentId);
-      const namesakes = active.filter((a) => normName(a.name) === normName(listing.name));
+      // Same name, and by the rules above nothing else: a different city, address and phone.
+      const namesakes = rows.filter((r) => r.sig.name && !r.candidate);
+      const ruledOut = candidates.filter((r) => r.ruledOut);
+      const supersededHere = facilities.filter((a) => isRetired(a) && signals(listing, a).address);
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `create_account|${listing.id}`, kind: 'create_account', stance: 'change',
         title: 'No CRM account for this community', crmValue: '(no account)', siteValue: `${listing.name} · ${listingAddress(listing)}`,
         evidence: [
-          { tone: 'differ', text: 'No CRM record shares this street address, and none in this city matches the name, phone or administrator.' },
-          ...namesakes.map((a) => ({ tone: 'info', text: `"${a.name}" in ${a.billing_city}, ${a.billing_state} has the same name but a different address, phone and parent. It is treated as a different facility and is not changed.` })),
-          ...candidates.filter((r) => r.ruledOut).map((r) => ({ tone: 'info', text: `Ruled out by the reviewer: ${r.a.name}. ${r.ruledOut.reason}` })),
+          ruledOut.length
+            ? { tone: 'differ', text: `No CRM record is linked to this community. Every record that had something in common with it was ruled out by the reviewer (${ruledOut.length} below).` }
+            : { tone: 'differ', text: 'Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.' },
+          ...ruledOut.map((r) => ({ tone: 'info', text: `Ruled out by the reviewer: ${r.a.name}, which ${sharedWith(r)}. ${r.ruledOut.reason}` })),
+          ...namesakes.map((r) => ({ tone: 'info', text: `"${r.a.name}" in ${r.a.billing_city}, ${r.a.billing_state} has the same name but is in a different city, and neither its address nor its phone matches. It is treated as a different facility and is not changed.` })),
+          ...supersededHere.map((a) => ({ tone: 'info', text: `"${a.name}" (${a.account_id}) is at this address but was already settled by an earlier correction and points to another account. It is not reused.` })),
         ],
         effect: `Create an account "${listing.name}" under ${operator.name} with the published address, care type "${spec.care_type}", phone and status Active. An existing match under ${operator.name} is looked for first, so approving twice cannot create two.`,
         caveat: UNVERIFIED_WRITE,
@@ -473,7 +606,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       accountNames: [...linked, ...openCandidates].map((r) => r.a.name),
       differences: primary ? differences : null,
     });
-  }
+  });
 
   // 6. Accounts already marked as duplicates: contacts left behind on them.
   for (const a of facilities.filter((x) => x.duplicate_of_account)) {
@@ -481,6 +614,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     accountInfo.set(a.account_id, { link: 'superseded', role: 'marked duplicate', pointsTo: a.duplicate_of_account, pointsToName: survivor?.name ?? '(unknown account)' });
     if (!survivor) continue;
     const home = accountInfo.get(survivor.account_id);
+    // Only this operator's records: another operator's duplicates are not this review's business.
+    if (home?.link !== 'linked' && survivor.parent_id !== operatorParentId && a.parent_id !== operatorParentId) continue;
     for (const c of contactsOf(a.account_id)) {
       if (contactsOf(survivor.account_id).some((p) => normPerson(p.name) === normPerson(c.name))) continue;
       add({
@@ -513,21 +648,29 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       && (sameText(s.billing_city, a.billing_city) || s.billing_zip === a.billing_zip));
 
     if (a.status === 'Active') {
+      // With another operator's record at the address, that question comes
+      // first: its answer decides whether a flag is the right change at all.
+      const settleFirst = sameAddress.length > 0;
       add({
-        ...facility, key: `not_listed|${a.account_id}`, kind: 'not_listed', stance: 'change',
+        ...facility, key: `not_listed|${a.account_id}`, kind: 'not_listed', stance: settleFirst ? 'none' : 'change',
         title: 'Under this operator in the CRM, not on its website',
         crmValue: `${parentLabel(a)} · ${a.status}`, siteValue: '(no listing)',
         evidence: [
-          { tone: 'differ', text: `None of the ${listings.length} website listings matches this account by address, name, phone or administrator.` },
+          info?.link === 'ruled_out'
+            ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and the reviewer ruled that it is a different facility: ${info.ruledOutReason}` }
+            : { tone: 'differ', text: `None of the ${listings.length} website listings shares its street address or its phone, and none in its city has its name or names one of its contacts as administrator.` },
           { tone: 'unknown', text: 'A missing listing shows the operator no longer advertises it. It does not show who operates it now, or whether it closed.' },
           ...(hasBillingHold(a) ? [{ tone: 'info', text: `It has lifetime revenue of ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}, so it must not be re-parented or made Inactive.` }] : []),
+          ...(settleFirst ? [{ tone: 'unknown', text: `Another operator has a record at this address (${sameAddress.map((s) => s.name).join('; ')}). Settle that question first, in the item below: if that operator took over, linking the two records is the correction and this flag may not be needed.` }] : []),
         ],
-        effect: `Set status to "Needs Review" and add the note "Not on the ${operator.name} website. Operator unverified; confirm before outreach." with the date. The parent stays ${operator.name} until the operator is confirmed.`,
-        action: { type: 'update_account', accountId: a.account_id, set: { status: 'Needs Review' }, noteAppend: `Not on the ${operator.name} website. Operator unverified; confirm before outreach.`, expect: { status: a.status, parent_id: a.parent_id } },
-        material: ['not_listed', a.account_id, a.status, a.parent_id],
+        effect: `Set status to "Needs Review" and add the note "${notListedNote(operator)}" with the date. The parent stays ${operator.name} until the operator is confirmed.`,
+        action: { type: 'update_account', accountId: a.account_id, set: { status: 'Needs Review' }, noteAppend: notListedNote(operator), expect: { status: a.status, parent_id: a.parent_id } },
+        material: ['not_listed', a.account_id, a.status, a.parent_id, ...(settleFirst ? [sameAddress.map((s) => s.account_id).sort()] : [])],
       });
     }
     for (const s of sameAddress) {
+      // The other operator's record is part of this facility's review, not "unrelated".
+      if (!accountInfo.has(s.account_id)) accountInfo.set(s.account_id, { link: 'successor', role: 'possible new operator', facilityKey: facility.facilityKey, pointsToName: a.name });
       const hold = hasBillingHold(a);
       const people = contactsOf(s.account_id);
       add({
@@ -545,14 +688,14 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ? `Set chow_current_account on ${a.name} to ${s.account_id} (${s.name}). ${a.name} keeps its parent, status and billing history, and nothing is created, because the other operator's account already exists.`
           : 'No CRM change is proposed. Without an unpaid balance the procedure is to move this account to the new parent, which would leave two records for one facility. Decide after the operator is confirmed.',
         action: hold
-          ? { type: 'update_account', accountId: a.account_id, set: { chow_current_account: s.account_id }, expect: { chow_current_account: '' } }
+          ? { type: 'update_account', accountId: a.account_id, set: { chow_current_account: s.account_id }, expect: { chow_current_account: '', parent_id: a.parent_id }, requireBillingHold: true }
           : { type: 'none' },
         material: ['possible_successor', a.account_id, s.account_id, hold, s.name, s.parent_id],
       });
     }
   }
 
-  const ORDER = ['parent', 'duplicate', 'create_account', 'name', 'address', 'phone', 'administrator', 'care', 'contact_move', 'possible_match', 'not_listed', 'possible_successor'];
+  const ORDER = ['parent', 'duplicate', 'create_account', 'name', 'address', 'phone', 'administrator', 'care', 'status', 'contact_move', 'possible_match', 'not_listed', 'possible_successor'];
   items.sort((x, y) => x.facilityName.localeCompare(y.facilityName) || ORDER.indexOf(x.kind) - ORDER.indexOf(y.kind) || x.key.localeCompare(y.key));
 
   return {

@@ -70,14 +70,21 @@ test('retry after the link step failed reuses the account that was created', asy
   sim.failNext({ method: 'PATCH', path: '/api/v1/accounts/A-TIFFIN', when: 'before' });
   const first = await decide(app, 'parent|A-TIFFIN');
   assert.equal(first.apply.status, 'failed');
-  // A half-finished change is shown as failed, never as a duplicate to clean up.
+  // A half-finished change is never shown as a duplicate to clean up. What is
+  // left is shown as what it now is: point the kept account at the new one.
   const state = app.getState();
-  assert.equal(find(state, 'parent|A-TIFFIN').status, 'apply_failed');
+  const left = find(state, 'parent|A-TIFFIN');
+  assert.equal(left.status, 'open');
+  assert.match(left.reopened, /did not complete/);
+  assert.equal(left.previous.applyStatus, 'failed');
+  assert.equal(left.action.type, 'update_account', 'nothing is left to create');
+  assert.match(left.effect, /No account is created/);
   assert.ok(!state.items.some((i) => i.kind === 'duplicate' && i.facilityKey === 'bellhaven-of-tiffin'));
 
   const retry = await decide(app, 'parent|A-TIFFIN');
   assert.equal(retry.apply.status, 'applied');
   assertTiffinDone(sim);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1, 'only one create was ever sent');
 });
 
 test('retry after the link was saved but its answer was lost sends nothing more', async (t) => {
@@ -86,10 +93,15 @@ test('retry after the link was saved but its answer was lost sends nothing more'
   sim.failNext({ method: 'PATCH', path: '/api/v1/accounts/A-TIFFIN', when: 'after' });
   assert.equal((await decide(app, 'parent|A-TIFFIN')).apply.status, 'failed');
   const sent = writes(sim).length;
-  // A full check sees the finished link, so the item is simply gone.
+  // Approving again finds the link already in place and sends nothing.
+  const retry = await decide(app, 'parent|A-TIFFIN');
+  assert.equal(retry.apply.status, 'applied');
+  assert.ok(retry.apply.steps.some((s) => /already in the CRM\. Nothing was sent/.test(s)));
+  assert.equal(writes(sim).length, sent, 'the retry sent no write');
+  assertTiffinDone(sim);
+  // And a full check agrees: the item is gone.
   await app.runCheckNow('manual');
   assert.equal(find(app.getState(), 'parent|A-TIFFIN'), undefined);
-  assertTiffinDone(sim);
   assert.equal(writes(sim).length, sent);
 });
 
@@ -100,9 +112,11 @@ test('a full check after a half-finished change still offers a safe retry', asyn
   await decide(app, 'parent|A-TIFFIN');
   await app.runCheckNow('schedule');
   const item = find(app.getState(), 'parent|A-TIFFIN');
-  assert.equal(item.status, 'apply_failed', 'same proposal, so the failed approval is still attached');
+  assert.equal(item.status, 'open', 'what is left needs its own approval');
+  assert.equal(item.action.type, 'update_account');
   assert.equal((await decide(app, 'parent|A-TIFFIN')).apply.status, 'applied');
   assertTiffinDone(sim);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1, 'only one create was ever sent');
 });
 
 test('stale evidence stops the write: the parent changed in the CRM after the review', async (t) => {
@@ -171,7 +185,10 @@ test('Owosso: the duplicate is marked, nothing is deleted, and its contact can t
 test('Sandusky: the review flag changes status and note, and leaves the parent alone', async (t) => {
   const { app, sim } = await setup();
   t.after(() => app.close());
-  assert.equal((await decide(app, 'not_listed|A-SAND')).apply.status, 'applied');
+  // With another operator's record at the address the tool does not recommend
+  // the flag by itself, so approving it needs the reviewer's reason.
+  await assert.rejects(() => decide(app, 'not_listed|A-SAND'), /needs your reason/);
+  assert.equal((await decide(app, 'not_listed|A-SAND', 'approve', 'Flag it while the operator is being confirmed.')).apply.status, 'applied');
   const a = sim.accounts.get('A-SAND');
   assert.equal(a.status, 'Needs Review');
   assert.equal(a.parent_id, 'P-BELL');
@@ -189,4 +206,141 @@ test('a write the CRM refuses is reported as failed, not as done', async (t) => 
   assert.equal(apply.status, 'failed');
   assert.equal(sim.accounts.get('A-GOSHEN').phone, '(555) 020-0003');
   assert.equal(find(app.getState(), 'phone|A-GOSHEN').status, 'apply_failed');
+});
+
+// ---- a create is sent at most once per approval ----
+
+const named = (sim, name) => [...sim.accounts.values()].filter((a) => a.name === name);
+
+test('a create whose read-back does not match is not repeated: the account is kept and its gap becomes an item', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  // The CRM accepts the request and silently does not store the phone.
+  sim.ignoreFields = ['phone'];
+  const first = await decide(app, 'create_account|bellhaven-of-batavia');
+  assert.equal(first.apply.status, 'failed');
+  assert.match(first.apply.error, /Read-back did not confirm the new account: phone/);
+  const [created] = named(sim, 'Bellhaven of Batavia');
+  assert.deepEqual(first.apply.created, [{ type: 'account', id: created.account_id }], 'the new ID is kept in the decision log');
+
+  // The account exists, so nothing offers to create it again. What the CRM did not store is its own item.
+  const state = app.getState();
+  assert.equal(find(state, 'create_account|bellhaven-of-batavia'), undefined);
+  assert.equal(find(state, `phone|${created.account_id}`).status, 'open');
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1);
+});
+
+test('a create that lost its parent is not repeated: the account is found by name and address and its parent becomes an item', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  sim.ignoreFields = ['parent_id'];
+  assert.equal((await decide(app, 'create_account|bellhaven-of-batavia')).apply.status, 'failed');
+  const [created] = named(sim, 'Bellhaven of Batavia');
+  assert.equal(created.parent_id, '');
+  const state = app.getState();
+  assert.equal(find(state, 'create_account|bellhaven-of-batavia'), undefined);
+  assert.equal(find(state, `parent|${created.account_id}`).title, 'No parent company');
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+});
+
+test('a create whose read-back could not be read is retried by ID, even when the account cannot be found by name and address', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  // Stored without its address, so a search by name and address cannot find it,
+  // and the read-back fails three times, so the local copy never hears of it.
+  sim.ignoreFields = ['billing_street', 'billing_city', 'billing_zip'];
+  for (let i = 0; i < 3; i += 1) sim.failNext({ method: 'GET', path: '/api/v1/accounts/001', when: 'before' });
+  const first = await decide(app, 'create_account|bellhaven-of-batavia');
+  assert.equal(first.apply.status, 'failed');
+  assert.equal(first.apply.created.length, 1, 'the ID was kept although the read-back failed');
+  assert.equal(find(app.getState(), 'create_account|bellhaven-of-batavia').status, 'apply_failed');
+
+  // Approving again looks the ID up, reports what the CRM did not store, and creates nothing.
+  const retry = await decide(app, 'create_account|bellhaven-of-batavia');
+  assert.equal(retry.apply.status, 'failed');
+  assert.equal(retry.apply.stale, true);
+  assert.match(retry.apply.error, /earlier attempt already created account .* did not store billing_street, billing_city, billing_zip as sent\. A second account was not created/);
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1, 'one create, ever');
+});
+
+test('a create whose read-back could not be read succeeds on retry without a second create', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  for (let i = 0; i < 3; i += 1) sim.failNext({ method: 'GET', path: '/api/v1/accounts/001', when: 'before' });
+  assert.equal((await decide(app, 'create_account|bellhaven-of-batavia')).apply.status, 'failed');
+  const retry = await decide(app, 'create_account|bellhaven-of-batavia');
+  assert.equal(retry.apply.status, 'applied');
+  assert.ok(retry.apply.steps.some((s) => /Found the account an earlier attempt created/.test(s)));
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1);
+});
+
+test('a contact whose read-back does not match is not created twice', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  sim.ignoreFields = ['title'];
+  const first = await decide(app, 'administrator|A-LIMA');
+  assert.equal(first.apply.status, 'failed');
+  assert.match(first.apply.error, /Read-back did not confirm the new contact: title/);
+  assert.equal([...sim.contacts.values()].filter((c) => c.name === 'Lia New').length, 1);
+  assert.equal(writes(sim).filter((w) => w === 'POST /api/v1/contacts').length, 1);
+});
+
+// ---- the billing rules are checked on the record as it is at the moment of writing ----
+
+test('a direct parent change stops if an unpaid balance appeared after the review', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  sim.accounts.get('A-LIMA').outstanding_ar = 5100; // it already has revenue, so both are now present
+  const { apply } = await decide(app, 'parent|A-LIMA');
+  assert.equal(apply.status, 'failed');
+  assert.equal(apply.stale, true);
+  assert.match(apply.error, /Its parent must not be changed: the account is kept and a new one is created instead/);
+  assert.deepEqual(writes(sim), []);
+  assert.equal(sim.accounts.get('A-LIMA').parent_id, 'P-HARB');
+  // A new check then proposes the right change.
+  await app.runCheckNow('manual');
+  assert.equal(find(app.getState(), 'parent|A-LIMA').action.type, 'chow');
+});
+
+test('marking a duplicate stops if an unpaid balance appeared after the review', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  sim.accounts.get('A-OWO-2').outstanding_ar = 700;
+  const { apply } = await decide(app, 'duplicate|A-OWO-2');
+  assert.equal(apply.status, 'failed');
+  assert.equal(apply.stale, true);
+  assert.match(apply.error, /now has an unpaid balance of \$700/);
+  assert.deepEqual(writes(sim), []);
+  assert.equal(sim.accounts.get('A-OWO-2').status, 'Active');
+});
+
+test('linking to another operator\'s record stops if the billing reason for keeping the account is gone', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  sim.accounts.get('A-SAND').outstanding_ar = 0;
+  const { apply } = await decide(app, 'possible_successor|A-SAND|A-SAND-NEW', 'approve', 'Confirmed by phone.');
+  assert.equal(apply.status, 'failed');
+  assert.equal(apply.stale, true);
+  assert.deepEqual(writes(sim), []);
+});
+
+test('an ownership change points at the account that already exists instead of creating one', async (t) => {
+  const data = world();
+  // Someone already created the Bellhaven account for Tiffin by hand.
+  data.accounts.push({ ...data.accounts.find((a) => a.account_id === 'A-MAPLE'), account_id: 'A-TIFFIN-NEW', name: 'Bellhaven of Tiffin', billing_street: '50 St Agnes Dr', billing_city: 'Tiffin', billing_zip: '44005', care_type: 'Skilled Nursing', phone: '(555) 010-0005' });
+  const sim = seededSimulator(data);
+  const app = await createApp(testConfig(), { simulator: sim, fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const item = find(app.getState(), 'parent|A-TIFFIN');
+  assert.deepEqual(item.action, { type: 'update_account', accountId: 'A-TIFFIN', set: { chow_current_account: 'A-TIFFIN-NEW' }, expect: { chow_current_account: '', parent_id: 'P-CEDAR' }, requireBillingHold: true });
+  assert.equal((await decide(app, 'parent|A-TIFFIN')).apply.status, 'applied');
+  assert.deepEqual(writes(sim), ['PATCH /api/v1/accounts/A-TIFFIN'], 'nothing was created');
+  const old = sim.accounts.get('A-TIFFIN');
+  assert.equal(old.chow_current_account, 'A-TIFFIN-NEW');
+  assert.equal(old.parent_id, 'P-CEDAR');
+  assert.equal(named(sim, 'Bellhaven of Tiffin').length, 2);
 });

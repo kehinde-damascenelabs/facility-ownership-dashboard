@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
-import { world, fakeSite, seededSimulator, testConfig, find } from './helpers/world.js';
+import { createCrmClient } from '../src/crm/client.js';
+import { world, fakeSite, seededSimulator, directFetch, testConfig, find } from './helpers/world.js';
 
 async function setup(change = () => {}) {
   const data = world();
@@ -196,4 +197,143 @@ test('a decision against stale evidence is refused', async (t) => {
   t.after(() => app.close());
   await app.runCheckNow('manual');
   await assert.rejects(() => app.decide({ key: 'phone|A-GOSHEN', fingerprint: 'not-the-current-one', decision: 'approve' }), /evidence for this item changed/);
+});
+
+// ---- a CRM read that is incomplete in a way that looks like success ----
+
+// A CRM whose answers can be tampered with on the way back, to stand in for a
+// read that returns fewer rows than it claims, nothing at all, or half a picture.
+async function withTamperedCrm(t, tamper) {
+  const data = world();
+  const sim = seededSimulator(data);
+  const plain = directFetch(sim);
+  let on = false;
+  const fetchImpl = async (url, init) => {
+    const res = await plain(url, init);
+    if (!on) return res;
+    const body = JSON.parse(await res.text());
+    return { ...res, text: async () => JSON.stringify(tamper(new URL(url).pathname, body) ?? body) };
+  };
+  const crm = createCrmClient({ baseUrl: 'http://crm.invalid/api/v1', token: 'test-token', allowWrites: false, label: 'live CRM', fetchImpl });
+  const app = await createApp(testConfig({ target: 'live' }), { crm, fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  assert.equal((await app.runCheckNow('manual')).status, 'ok');
+  const before = JSON.stringify(app.getState().items);
+  on = true;
+  const failed = await app.runCheckNow('schedule');
+  assert.equal(failed.status, 'failed');
+  assert.equal(JSON.stringify(app.getState().items), before, 'findings are exactly as before');
+  assert.equal(app.getState().lastGoodRun.id, 1);
+  return failed.error;
+}
+
+test('a CRM list that returns fewer accounts than it says it has changes nothing', async (t) => {
+  const error = await withTamperedCrm(t, (path, body) => (path.endsWith('/accounts') ? { ...body, data: body.data.slice(0, -3) } : null));
+  assert.match(error, /^CRM: live CRM: read 15 of 18 accounts; the list is incomplete\.$/);
+});
+
+test('a CRM that answers with no accounts at all changes nothing', async (t) => {
+  const error = await withTamperedCrm(t, (path, body) => (path.endsWith('/accounts') ? { ...body, data: [], total: 0 } : null));
+  assert.match(error, /The CRM returned no accounts/);
+});
+
+test('contacts that point to accounts missing from the same read change nothing', async (t) => {
+  const error = await withTamperedCrm(t, (path, body) => (path.endsWith('/accounts') ? { ...body, data: body.data.filter((a) => a.account_id !== 'A-GOSHEN'), total: body.total - 1 } : null));
+  assert.match(error, /1 contacts point to accounts that were not in the CRM read; the read is inconsistent/);
+});
+
+test('a failed check names the source that failed and the request, not the address', async (t) => {
+  const { app, site } = await setup();
+  t.after(() => app.close());
+  site.fail('/about');
+  const failed = await app.runCheckNow('manual');
+  assert.match(failed.error, /^Website: GET \/about timed out$/);
+});
+
+// ---- a check and a change to the CRM that overlap ----
+
+test('a check that was reading while a change was applied is refused instead of saving an out-of-date picture', async (t) => {
+  const data = world();
+  const sim = seededSimulator(data);
+  const site = fakeSite(data.listings);
+  let duringRead = null;
+  const fetchText = async (url) => {
+    const page = await site.fetchText(url);
+    if (duringRead) { const work = duringRead; duringRead = null; work(); }
+    return page;
+  };
+  const app = await createApp(testConfig(), { simulator: sim, fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const item = find(app.getState(), 'phone|A-GOSHEN');
+  const { status, decision: _d, previous, reopened, ...shown } = item;
+  // Another process (the dashboard, while the scheduled check runs) records an applied change.
+  duringRead = () => app.store.addDecision({ operator: 'bellhaven', item: shown, decision: 'approve', reason: '', target: 'simulator', apply: { status: 'applied', steps: [] } });
+  const overlapped = await app.runCheckNow('schedule');
+  assert.equal(overlapped.status, 'failed');
+  assert.match(overlapped.error, /A change was sent to the CRM while this check was reading it/);
+  assert.equal(app.getState().lastGoodRun.id, 1, 'the earlier picture is kept');
+  assert.equal((await app.runCheckNow('schedule')).status, 'ok', 'the next check goes through');
+});
+
+// ---- rulings and reconciled facilities ----
+
+test('confirming a possible match holds while its corrections are applied one by one', async (t) => {
+  const { app, sim } = await setup((d) => {
+    d.listings.push({ id: 'bellhaven-willow-creek', name: 'Bellhaven Willow Creek', street: '8 Alder Creek Ln', city: 'Portage', state: 'MI', zip: '49001', care: ['Memory Support'], administrator: 'Wes New', phone: '(555) 010-0016' });
+    // Same address, nothing else in common, and filed under another operator.
+    d.accounts.push({ ...d.accounts.find((x) => x.account_id === 'A-PC-OLD'), account_id: 'A-SUNNY', name: 'Sunny Acres Retirement Home', billing_street: '8 Alder Creek Lane', billing_city: 'Portage', billing_state: 'MI', billing_zip: '49001', care_type: 'Memory Care', phone: '(555) 030-0016' });
+  });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-willow-creek|A-SUNNY';
+  await decide(app, key, 'approve', 'Same building, renamed after the acquisition.');
+  const kinds = () => app.getState().items.filter((i) => i.facilityKey === 'bellhaven-willow-creek' && i.status === 'open').map((i) => i.kind).sort();
+  assert.deepEqual(kinds(), ['administrator', 'name', 'parent', 'phone']);
+  const asked = find(app.getState(), key).fingerprint;
+
+  // The parent goes first. The record now looks different, and still nothing
+  // but the address ties it to the listing. Who it is has not changed.
+  assert.equal((await decide(app, 'parent|A-SUNNY', 'approve')).apply.status, 'applied');
+  assert.equal(sim.accounts.get('A-SUNNY').parent_id, 'P-BELL');
+  const question = find(app.getState(), key);
+  assert.notEqual(question.fingerprint, asked, 'the evidence on the question is different now');
+  assert.equal(question.status, 'approved', 'and it is not asked again');
+  assert.deepEqual(kinds(), ['administrator', 'name', 'phone'], 'the remaining corrections are still on offer');
+  assert.equal(app.getState().listings.find((l) => l.id === 'bellhaven-willow-creek').link, 'linked');
+
+  // A full check keeps the ruling too.
+  await app.runCheckNow('schedule');
+  assert.deepEqual(kinds(), ['administrator', 'name', 'phone']);
+  assert.equal(find(app.getState(), key).status, 'approved');
+
+  // Once a correction makes the evidence speak for itself, the question is simply gone.
+  assert.equal((await decide(app, 'phone|A-SUNNY', 'approve')).apply.status, 'applied');
+  assert.equal(find(app.getState(), key), undefined);
+  assert.deepEqual(kinds(), ['administrator', 'name']);
+});
+
+test('an unresolved question is asked again when its evidence changes, unlike a ruling', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-of-port-clinton|A-PC-OLD';
+  await decide(app, key, 'unresolved', 'Waiting for the account owner.');
+  sim.accounts.get('A-PC-OLD').phone = '(555) 077-0000';
+  await app.runCheckNow('schedule');
+  const item = find(app.getState(), key);
+  assert.equal(item.status, 'open');
+  assert.equal(item.previous.decision, 'unresolved');
+});
+
+test('a facility counts as reconciled once every difference has a decision', async (t) => {
+  const { app } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  assert.equal(app.getState().counts.reconciled, 0);
+  await decide(app, 'address|A-ASH', 'approve');
+  const state = app.getState();
+  assert.equal(state.listings.find((l) => l.id === 'bellhaven-of-ashtabula').review, 'reconciled');
+  assert.equal(state.accounts.find((a) => a.account_id === 'A-ASH').review, 'reconciled');
+  assert.equal(state.counts.reconciled, 1);
 });

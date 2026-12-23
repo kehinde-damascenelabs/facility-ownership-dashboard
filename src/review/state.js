@@ -12,7 +12,14 @@ const latestByKey = (decisions) => {
   return map;
 };
 
-const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null });
+const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null, stale: !!d.apply_detail?.stale });
+
+// A ruling on who a record is ("same facility" / "different facility") holds
+// for as long as the listing, the record and the published location are the
+// same, even after the record's name, parent or phone has been corrected.
+// "Unresolved" is not a ruling: it is tied to the exact evidence it was given on.
+const rulingHolds = (item, d) => item.kind === 'possible_match' && d.decision !== 'unresolved'
+  && !!item.identityFingerprint && d.item?.identityFingerprint === item.identityFingerprint;
 
 export function statusFor(item, decision, target) {
   if (item.stance === 'wait') return { status: 'waiting', decision: null, previous: null, reopened: null };
@@ -21,8 +28,14 @@ export function statusFor(item, decision, target) {
   if (target && decision.target !== target) {
     return { status: 'open', decision: null, previous: brief(decision), reopened: `This was decided against the ${decision.target} CRM. It does not carry over; decide it again here.` };
   }
-  if (decision.fingerprint !== item.fingerprint) {
-    return { status: 'open', decision: null, previous: brief(decision), reopened: 'The evidence or the proposed change is different from what was decided before, so it needs a fresh decision.' };
+  if (decision.fingerprint !== item.fingerprint && !rulingHolds(item, decision)) {
+    const halfDone = decision.decision === 'approve' && decision.apply_status === 'failed';
+    return {
+      status: 'open', decision: null, previous: brief(decision),
+      reopened: halfDone
+        ? 'An earlier approval of this item did not complete, and what is left to do has changed. What is proposed now needs its own approval.'
+        : 'The evidence or the proposed change is different from what was decided before, so it needs a fresh decision.',
+    };
   }
   if (decision.decision === 'reject') return { status: 'rejected', decision: brief(decision), previous: null, reopened: null };
   if (decision.decision === 'unresolved') return { status: 'unresolved', decision: brief(decision), previous: null, reopened: null };
@@ -37,7 +50,10 @@ export function statusFor(item, decision, target) {
 
 export function buildState({ operator, snapshot, decisions, target }) {
   if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map(historyRow).reverse() };
-  const latest = latestByKey(decisions);
+  // Decisions made against this CRM come first. One made against another CRM
+  // is only shown as history on an item that has no decision here.
+  const latest = latestByKey(decisions.filter((d) => !target || d.target === target));
+  for (const [key, d] of latestByKey(decisions)) if (!latest.has(key)) latest.set(key, d);
   const input = { operator, listings: snapshot.listings, accounts: snapshot.accounts, contacts: snapshot.contacts, siteContext: snapshot.siteContext };
 
   // First pass without reviewer rulings, to learn which rulings still apply.
@@ -46,7 +62,8 @@ export function buildState({ operator, snapshot, decisions, target }) {
   for (const item of base.items) {
     if (item.kind !== 'possible_match') continue;
     const d = latest.get(item.key);
-    if (!d || d.fingerprint !== item.fingerprint || d.decision === 'unresolved' || (target && d.target !== target)) continue;
+    if (!d || d.decision === 'unresolved' || (target && d.target !== target)) continue;
+    if (d.fingerprint !== item.fingerprint && !rulingHolds(item, d)) continue;
     identity.set(`${item.listingId}|${item.accountId}`, { ruling: d.decision === 'approve' ? 'same' : 'different', reason: d.reason, at: d.decided_at });
   }
   const evaluation = identity.size ? evaluate({ ...input, identity }) : base;
@@ -77,7 +94,7 @@ export function buildState({ operator, snapshot, decisions, target }) {
     siteChecks: snapshot.siteChecks,
     items,
     listings: evaluation.listings.map((l) => ({ ...l, review: facilityState(l.id) })),
-    accounts: evaluation.accounts.map((a) => ({ ...a, review: facilityState(a.listingId ?? `account:${a.account_id}`) })),
+    accounts: evaluation.accounts.map((a) => ({ ...a, review: facilityState(a.facilityKey ?? a.listingId ?? `account:${a.account_id}`) })),
     comparisons: evaluation.comparisons,
     counts: countItems(items, evaluation, perFacility, facilityState),
     // Decisions whose item no longer exists are kept as history, for example a
