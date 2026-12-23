@@ -2,7 +2,7 @@
 // Run Check: the same steps for the dashboard button and the daily schedule.
 const { scrapeSite } = require('./scrape');
 const { crmReader } = require('./crm');
-const { analyse } = require('./match');
+const { analyse, wasApplied } = require('./match');
 
 function sources(config) {
   const crm = crmReader(config);
@@ -22,7 +22,8 @@ async function runCheck(db, source, onStep = () => {}) {
     step = 'matching';
     onStep(step);
     const result = analyse({ listings, accounts, contacts });
-    const summary = db.finishRun(id, { operatorId: result.operatorId, accounts: result.accounts, communities: result.communities }, result.proposals);
+    const summary = db.finishRun(id, { operatorId: result.operatorId, accounts: result.accounts, communities: result.communities }, result.proposals,
+      (proposal, choice) => wasApplied(proposal, choice, { accounts, contacts }));
     return { status: 'success', summary };
   } catch (error) {
     const message = `Failed while ${step}: ${error.message}`;

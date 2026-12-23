@@ -31,7 +31,7 @@ describe('remembering decisions', () => {
     test(`${decision} proposal is not proposed again by an identical run`, t => {
       const db = database(t);
       const [{ fingerprint }] = save(db, wrongParent()).proposals;
-      db.decide(fingerprint, decision);
+      db.decide(fingerprint, decision, { note: 'reviewed' });
       const { summary } = save(db, wrongParent());
       assert.equal(summary.added, 0);
       assert.equal(summary.pending, 0);
@@ -42,7 +42,7 @@ describe('remembering decisions', () => {
   test('a change that writes nothing new (revenue figure only) stays decided', t => {
     const db = database(t);
     const [{ fingerprint }] = save(db, wrongParent()).proposals;
-    db.decide(fingerprint, 'rejected');
+    db.decide(fingerprint, 'rejected', { note: 'reviewed' });
     assert.equal(save(db, [account({ ...elsewhere, lifetime_revenue: 123 })]).summary.pending, 0);
   });
 
@@ -86,7 +86,7 @@ describe('remembering decisions', () => {
     const db = database(t);
     save(db, wrongParent());
     const [other] = save(db, materiallyDifferent()).proposals;
-    db.decide(other.fingerprint, 'rejected');
+    db.decide(other.fingerprint, 'rejected', { note: 'reviewed' });
     const [revived] = save(db, wrongParent()).proposals;
     const stored = db.listProposals().find(p => p.fingerprint === revived.fingerprint);
     assert.equal(stored.status, 'pending');

@@ -43,7 +43,7 @@ function listing(overrides = {}) {
     state: 'OH',
     zip: '40001',
     care: ['Assisted Living'],
-    administrator: 'Pat Example',
+    administrator: '',
     phone: '555-010-1000',
     ...overrides,
   };

@@ -100,3 +100,7 @@ button.chip { border-radius:999px; background:var(--soft); border-color:#b9d2d0;
 .pop-body label { display:flex; gap:8px; align-items:center; padding:3px 0; }
 .pop-body input[type=search] { width:100%; }
 .tag.none { color:var(--muted); }
+table.grouped tbody { border-bottom:2px solid var(--line); }
+table.grouped tbody:last-child { border-bottom:0; }
+.item h2 { font-size:15px; }
+.item p { margin:4px 0 8px; }

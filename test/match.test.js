@@ -15,9 +15,6 @@ const writesTo = (effect, id) => effect.ops.filter(o => o.account === id);
 describe('clean matches', () => {
   const cases = [
     ['identical data', {}, {}],
-    ['"of" versus "at" in the name', { name: 'Bellhaven at Fernhollow' }, {}],
-    ['"&" versus "and" in the name', { name: 'Bellhaven Rehab and Nursing' }, { name: 'Bellhaven Rehab & Nursing' }],
-    ['"Centre" versus "Center"', { name: 'Bellhaven Care Centre' }, { name: 'Bellhaven Care Center' }],
     ['abbreviated street', { billing_street: '100 Maple St.' }, {}],
     ['abbreviated direction and road', { billing_street: '7 N.W. Cedar Rd' }, { street: '7 Northwest Cedar Road' }],
     ['suite number on one side', { billing_street: '100 Maple Street, Suite 200' }, {}],
@@ -37,6 +34,22 @@ describe('clean matches', () => {
     const result = run({ accounts: [account({ billing_street: '100 Maple Street, Ste. 200' })] });
     assert.deepEqual(result.proposals.map(p => p.type), []);
   });
+});
+
+describe('the same name written differently is linked, and offered as its own low-stakes item', () => {
+  for (const [title, crm, web] of [
+    ['"of" versus "at"', 'Bellhaven at Fernhollow', 'Bellhaven of Fernhollow'],
+    ['"&" versus "and"', 'Bellhaven Rehab and Nursing', 'Bellhaven Rehab & Nursing'],
+    ['"Centre" versus "Center"', 'Bellhaven Care Centre', 'Bellhaven Care Center'],
+  ]) {
+    test(title, () => {
+      const result = run({ listings: [listing({ name: web })], accounts: [account({ name: crm })] });
+      const p = only(result);
+      assert.equal(p.type, 'wording');
+      assert.deepEqual(p.effects.default.ops.map(o => o.fields), [{ name: web }]);
+      assert.equal(result.accounts[0].match, 'yes');
+    });
+  }
 });
 
 describe('wrong parent', () => {
@@ -175,7 +188,7 @@ describe('name-only matches', () => {
     ['active administrator contact', {}, [{ account_id: 'acc-fern-10001', title: 'Administrator', name: 'Pat Example', is_active: true }]],
   ]) {
     test(`confirmed by ${title}: adds a note and keeps the billing street`, () => {
-      const p = only(run({ accounts: [moved(crm)], contacts }));
+      const p = run({ listings: [listing({ administrator: 'Pat Example' })], accounts: [moved(crm)], contacts }).proposals.find(x => x.field === 'street');
       assert.equal(p.type, 'address');
       const [op, ...rest] = p.effects.default.ops;
       assert.deepEqual(rest, []);
@@ -190,7 +203,7 @@ describe('name-only matches', () => {
   ]) {
     test(`an ${title} administrator contact does not confirm`, () => {
       const contacts = [{ title: 'Administrator', name: 'Pat Example', ...contact }];
-      assert.equal(only(run({ accounts: [moved()], contacts })).type, 'multi');
+      assert.equal(only(run({ listings: [listing({ administrator: 'Pat Example' })], accounts: [moved()], contacts })).type, 'multi');
     });
   }
 
@@ -222,8 +235,9 @@ describe('name-only matches', () => {
   });
 
   test('confirmed match under another parent leaves the whole billing address, ZIP included', () => {
-    const p = only(run({ accounts: [moved({ ...elsewhere, phone: '555-010-1000', billing_zip: '40099' })] }));
-    const written = p.effects.default.ops.flatMap(o => Object.keys(o.fields));
+    const { proposals, communities } = run({ accounts: [moved({ ...elsewhere, phone: '555-010-1000', billing_zip: '40099' })] });
+    const written = proposals.flatMap(p => p.effects.default.ops).flatMap(o => Object.keys(o.fields));
+    assert.ok(communities[0].kept.some(t => t.startsWith('ZIP:')), 'the kept ZIP is explained');
     assert.ok(written.includes('parent_id'));
     assert.deepEqual(written.filter(key => key.startsWith('billing_')), []);
   });
@@ -318,16 +332,14 @@ describe('input checks and determinism', () => {
 describe('the link standard', () => {
   const contacts = [{ account_id: 'acc-fern-10001', title: 'Administrator', name: 'Someone Else', is_active: true }];
 
-  test('a name and address match links despite a different phone and administrator, which are left alone', () => {
-    const result = run({ accounts: [account({ ...elsewhere, phone: '(555) 099-0001', lifetime_revenue: 500 })], contacts });
-    const p = only(result);
-    assert.equal(p.type, 'parent');
+  test('a name and address match links despite a different phone and administrator, each its own item', () => {
+    const result = run({ listings: [listing({ administrator: 'Pat Example' })], accounts: [account({ ...elsewhere, phone: '(555) 099-0001', lifetime_revenue: 500 })], contacts });
+    assert.deepEqual(result.proposals.map(x => x.type), ['parent', 'phone', 'administrator']);
+    const [p] = result.proposals;
     assert.equal(p.reviewOnly, false);
     assert.equal(result.accounts[0].match, 'yes');
     assert.deepEqual(p.effects.default.ops.map(o => [o.method, o.fields]), [['PATCH', { parent_id: OPERATOR_ID }]]);
     assert.equal(p.effects.default.check.preserve, false);
-    assert.deepEqual(p.separate.map(t => t.split(' differs')[0]), ['Phone', 'Administrator']);
-    assert.ok(p.separate[0].includes('Not changed'));
   });
 
   test('an address alone never justifies a rename', () => {
@@ -345,12 +357,12 @@ describe('the link standard', () => {
     assert.equal(p.compare['acc-fern-10001'].link, 'candidate');
   });
 
-  test('a change in the evidence gives a new fingerprint even when the write is the same', () => {
-    const before = only(run({ accounts: [account({ ...elsewhere })] }));
-    const after = only(run({ accounts: [account({ ...elsewhere, phone: '(555) 099-0002' })] }));
-    assert.deepEqual(after.effects.default.ops.map(o => o.fields), before.effects.default.ops.map(o => o.fields));
-    assert.notEqual(after.fingerprint, before.fingerprint);
-    assert.equal(after.identity, before.identity);
+  test('an unrelated field changing leaves the parent item as it was; its own values changing does not', () => {
+    const parent = overrides => run({ accounts: [account({ ...elsewhere, ...overrides })] }).proposals.find(p => p.field === 'parent');
+    assert.equal(parent({ phone: '(555) 099-0002' }).fingerprint, parent({}).fingerprint);
+    const other = parent({ parent_id: 'acc-third-1', parent_name: 'Third Group (Parent Account)' });
+    assert.notEqual(other.fingerprint, parent({}).fingerprint);
+    assert.equal(other.identity, parent({}).identity);
   });
 });
 
