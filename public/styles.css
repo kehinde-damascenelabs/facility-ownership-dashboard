@@ -90,3 +90,12 @@ i.ok { color:var(--ok); } i.warn { color:var(--warn); } i.bad { color:var(--bad)
 ul.ev i { width:18px; flex:none; font-style:normal; font-weight:700; }
 .bar i { width:100%; animation:pulse 1.2s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity:.3; } }
+th button.th { border:0; background:none; padding:0; font:inherit; font-weight:600; color:var(--muted); white-space:nowrap; }
+th button.th.on { color:var(--accent); text-decoration:underline; }
+.filterbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+.filterbar .count { margin:0; }
+button.chip { border-radius:999px; background:var(--soft); border-color:#b9d2d0; font-size:12.5px; padding:3px 10px; }
+.pop { position:fixed; z-index:15; min-width:220px; max-width:320px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.16); padding:10px 12px; }
+.pop-body { max-height:260px; overflow:auto; margin:8px 0; }
+.pop-body label { display:flex; gap:8px; align-items:center; padding:3px 0; }
+.pop-body input[type=search] { width:100%; }

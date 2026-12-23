@@ -1,7 +1,6 @@
 'use strict';
 // Dashboard front end. All text from the website or CRM is escaped before it is shown.
 const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + Number(n || 0).toLocaleString('en-US');
 const when = iso => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 const tail = id => '…' + id.slice(-5);
@@ -11,7 +10,7 @@ const TYPES = {
   create: ['Missing CRM record', 'bad'], dup: ['Possible duplicate', 'multi'], multi: ['Needs a match decision', 'multi'], offsite: ['Not on website', 'warn'],
 };
 const STRENGTH = { strong: ['Strong match', 'ok'], review: ['Needs judgment', 'warn'], none: ['No counterpart', 'bad'] };
-const MATCH = { yes: ['Matches listing', 'ok'], possible: ['Possible match', 'multi'], no: ['No listing', ''] };
+const MATCH = { yes: ['Linked to website listing', 'ok'], possible: ['Possible candidate', 'multi'], no: ['Not linked', ''] };
 const CSTAT = {
   matched: ['Matched, no change', 'ok'], change: ['Matched, needs change', 'warn'], missing: ['Missing from CRM', 'bad'],
   ambiguous: ['Ambiguous', 'multi'], duplicate: ['Possible duplicate', 'multi'], approved: ['Change approved, not sent', ''], rejected: ['Change rejected', ''],
@@ -19,10 +18,7 @@ const CSTAT = {
 
 let data = null; // latest server state
 let loadError = '';
-const ui = {
-  tab: 'queue', view: 'pending', detail: null, compare: null, pick: {}, q: '', type: '', strength: '',
-  crm: { q: '', parent: '', match: '', care: '', status: '' }, com: { q: '', status: '' },
-};
+const ui = { tab: 'crm', view: 'pending', detail: null, compare: null, pick: {}, operator: 'bellhaven', pop: null };
 
 const pill = ([text, kind]) => `<span class="pill ${kind}">${esc(text)}</span>`;
 const accounts = () => data.snapshot?.accounts ?? [];
@@ -47,7 +43,7 @@ function renderRun() {
 }
 
 function renderTabs() {
-  const tabs = [['queue', `Review Queue${data.snapshot ? ` (${byStatus('pending').length})` : ''}`], ['crm', 'CRM Accounts'], ['com', 'Bellhaven Communities']];
+  const tabs = [['crm', 'CRM Accounts'], ['com', 'Source Listings'], ['queue', `Review Queue${data.snapshot ? ` (${byStatus('pending').length})` : ''}`]];
   $('#tabs').innerHTML = tabs.map(([k, t]) => `<button role="tab" aria-selected="${ui.tab === k}" data-tab="${k}">${t}</button>`).join('');
 }
 
@@ -64,29 +60,30 @@ function banner() {
 }
 
 /* ---------- queue ---------- */
-const matching = list => {
-  const q = ui.q.toLowerCase();
-  return list.filter(p => (!q || `${p.title} ${p.why} ${p.change}`.toLowerCase().includes(q))
-    && (!ui.type || p.type === ui.type) && (!ui.strength || p.strength === ui.strength));
-};
-const select = (key, label, value, options, scope = '') => `<label class="f">${label}<select data-in="${key}" data-scope="${scope}"><option value="">Any</option>${options.map(([k, t]) => `<option value="${esc(k)}" ${value === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-const noResults = () => '<div class="empty"><h2>No rows match these filters</h2><button data-act="clear">Clear filters</button></div>';
-const emptyNever = () => `<div class="empty"><h2>No data yet</h2><p class="sub">Run Check reads the Bellhaven website and the CRM accounts, then lists anything that needs a decision.</p>${isRunning() ? '' : '<button class="primary" data-act="run">Run Check</button>'}</div>`;
 const chosenLabel = p => p.choice && p.choices ? p.choices.options.find(o => o.key === p.choice) : null;
+const LAST_COLUMN = {
+  pending: { key: 'evidence', label: 'Evidence', kind: 'values', get: p => STRENGTH[p.strength][0] },
+  approved: { key: 'write', label: 'CRM write', kind: 'values', get: p => (p.outdated ? 'Out of date' : 'Not sent to CRM') },
+  rejected: { key: 'reason', label: 'Your reason', kind: 'text', get: p => p.note || 'None given' },
+};
+const queueColumns = () => [
+  { key: 'facility', label: 'Facility', kind: 'text', get: p => p.title },
+  { key: 'finding', label: 'Finding', kind: 'values', get: p => TYPES[p.type][0] },
+  ui.view === 'pending' ? { key: 'why', label: 'Why it was flagged', kind: 'text', get: p => p.why }
+    : { key: 'decided', label: 'Decided', kind: 'text', get: p => when(p.decidedAt) },
+  { key: 'change', label: 'Proposed change', kind: 'text', get: p => p.change },
+  LAST_COLUMN[ui.view],
+];
 
 function queue() {
   if (!data.snapshot) return emptyNever();
+  const columns = queueColumns();
+  const all = byStatus(ui.view);
+  const rows = Tables.apply('queue', all, columns, p => `${p.title} ${p.why} ${p.change}`);
   let h = `<div class="toolbar"><div class="seg">${['pending', 'approved', 'rejected'].map(v => `<button data-view="${v}" aria-pressed="${ui.view === v}">${v[0].toUpperCase() + v.slice(1)} (${byStatus(v).length})</button>`).join('')}</div>
-    <input type="search" data-in="q" data-scope="" value="${esc(ui.q)}" placeholder="Search facility or reason" aria-label="Search proposals">
-    ${select('type', 'Finding', ui.type, Object.entries(TYPES).map(([k, v]) => [k, v[0]]))}
-    ${select('strength', 'Evidence', ui.strength, Object.entries(STRENGTH).map(([k, v]) => [k, v[0]]))}</div>`;
-  const rows = matching(byStatus(ui.view));
-  if (!rows.length) {
-    if (ui.q || ui.type || ui.strength) return h + noResults();
-    return h + `<div class="empty"><h2>${ui.view === 'pending' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2><div class="sub">${ui.view === 'pending' ? 'The last run found no new differences. Decisions you already made are not proposed again.' : ''}</div></div>`;
-  }
-  const last = { pending: 'Evidence', approved: 'CRM write', rejected: 'Your reason' }[ui.view];
-  h += `<div class="scroll"><table><thead><tr><th>Facility</th><th>Finding</th><th>${ui.view === 'pending' ? 'Why it was flagged' : 'Decided'}</th><th>Proposed change</th><th>${last}</th><th></th></tr></thead><tbody>`;
+    ${searchBox('queue', 'Search facility or reason')}</div>${Tables.bar('queue', columns, rows.length, all.length)}`;
+  if (!all.length) return h + `<div class="empty"><h2>${ui.view === 'pending' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2><div class="sub">${ui.view === 'pending' ? 'The last run found no new differences. Decisions you already made are not proposed again.' : ''}</div></div>`;
+  h += `<div class="scroll"><table>${Tables.head('queue', columns)}<tbody>`;
   h += rows.map(p => {
     const chosen = chosenLabel(p);
     const end = ui.view === 'approved' ? `${pill(['Not sent to CRM', ''])}<div class="sub">${p.outdated ? 'Out of date: the data has changed since you approved' : 'Saved on this computer only'}</div>`
@@ -97,7 +94,7 @@ function queue() {
       <td>${esc(p.change)}${chosen ? `<div class="sub">Chosen: ${esc(chosen.label)} ${chosen.key === 'none' ? '' : esc(tail(chosen.key))}</div>` : ''}</td>
       <td>${end}</td><td><button data-open="${p.fingerprint}">${ui.view === 'pending' ? 'Review' : 'View'}</button></td></tr>`;
   }).join('');
-  return h + `</tbody></table></div><div class="count">Showing ${rows.length}</div>`;
+  return h + `</tbody></table></div>${rows.length ? '' : noResults('queue')}`;
 }
 
 /* ---------- comparison ---------- */
@@ -130,7 +127,7 @@ function compareTable(ids, slug, { survivor, locked, fingerprint } = {}) {
   const cols = found.length ? found : [null];
   const solo = !listing && found.length === 1 && found[0];
   const noListing = solo && solo.duplicate_of_account ? 'Marked as a duplicate. Compare the surviving record.'
-    : 'No Bellhaven listing matches this record.' + (solo && isBellhaven(solo) ? '<br>This alone does not show a new owner.' : '');
+    : 'This record is not linked to a Bellhaven listing.' + (solo && isBellhaven(solo) ? '<br>This alone does not show a new owner.' : '');
 
   let h = '<div class="scroll"><table class="cmp"><thead><tr><th>Field</th>';
   h += cols.map(a => `<th class="side">CRM${a ? ` · ${esc(tail(a.account_id))}` : ''}${survivor !== undefined && a ? `<div><label class="f"><input type="radio" name="pick" data-pick="${fingerprint}" value="${a.account_id}" ${survivor === a.account_id ? 'checked' : ''} ${locked ? 'disabled' : ''}> Keep this record</label></div>` : ''}</th>`).join('');
@@ -234,42 +231,82 @@ const comStatus = c => {
   return mine.some(p => p.status === 'approved') ? 'approved' : 'rejected';
 };
 const approvedNote = a => byStatus('approved').some(p => !p.outdated && p.accountIds.includes(a.account_id)) ? '<div class="sub">Change approved, not sent</div>' : '';
-const stale = () => (isRunning() || data.lastRun?.status === 'failed') && data.lastSuccess ? ` · from the last successful run, ${when(data.lastSuccess.finishedAt)}` : '';
+const stale = () => (isRunning() || data.lastRun?.status === 'failed') && data.lastSuccess ? `<div class="count">From the last successful run, ${esc(when(data.lastSuccess.finishedAt))}</div>` : '';
+const yesNo = v => (v ? 'Yes' : 'No');
+
+const crmColumns = () => [
+  { key: 'name', label: 'Account name', kind: 'text', get: a => a.name },
+  { key: 'parent', label: 'Parent', kind: 'values', get: a => parentName(a) },
+  { key: 'location', label: 'Location', kind: 'values', get: a => `${a.billing_city}, ${a.billing_state}` },
+  { key: 'care', label: 'Care type', kind: 'values', get: a => a.care_type || 'Blank' },
+  { key: 'status', label: 'Status', kind: 'values', get: a => a.status },
+  { key: 'linked', label: 'Website listing', kind: 'values', get: a => MATCH[a.match][0] },
+  { key: 'bellhaven', label: 'Parent is Bellhaven', kind: 'values', get: a => yesNo(isBellhaven(a)), hidden: true },
+];
+// The shortcut is just these two filters; it stays visibly "on" while they are exactly what is applied.
+const SHORTCUT = () => ({ linked: [MATCH.yes[0]], bellhaven: ['No'] });
+const shortcutOn = () => !Tables.of('crm').q && JSON.stringify(Object.entries(Tables.of('crm').filters).sort()) === JSON.stringify(Object.entries(SHORTCUT()).sort());
+const one = key => Tables.of('crm').filters[key]?.length === 1 ? Tables.of('crm').filters[key][0] : '';
+const select = (key, label, options) => `<label class="f">${label}<select data-select="${key}"><option value="">Any</option>${options.map(o => `<option value="${esc(o)}" ${one(key) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+const searchBox = (table, placeholder) => `<input type="search" id="search" data-search="${table}" value="${esc(Tables.of(table).q)}" placeholder="${placeholder}" aria-label="${placeholder}">`;
+const noResults = table => `<div class="empty"><h2>No rows match these filters</h2><button data-clear="${table}">Clear filters</button></div>`;
+const emptyNever = () => `<div class="empty"><h2>No data yet</h2><p class="sub">Run Check reads the Bellhaven website and the CRM accounts, then lists anything that needs a decision.</p>${isRunning() ? '' : '<button class="primary" data-act="run">Run Check</button>'}</div>`;
 
 function crmTab() {
   if (!data.snapshot) return emptyNever();
-  const f = ui.crm;
-  const q = f.q.toLowerCase();
-  const rows = accounts().filter(a => (!q || [a.name, a.parent_name, a.billing_city, a.billing_street, a.billing_zip, a.account_id].join(' ').toLowerCase().includes(q))
-    && (!f.parent || isBellhaven(a) === (f.parent === 'yes')) && (!f.match || a.match === f.match)
-    && (!f.care || a.care_type === f.care) && (!f.status || a.status === f.status))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const options = key => [...new Set(accounts().map(a => a[key]).filter(Boolean))].sort().map(v => [v, v]);
-  let h = `<div class="toolbar"><input type="search" data-in="q" data-scope="crm" value="${esc(f.q)}" placeholder="Search name, parent, city, ZIP" aria-label="Search accounts">
-    ${select('parent', 'Parent is Bellhaven', f.parent, [['yes', 'Yes'], ['no', 'No']], 'crm')}
-    ${select('match', 'Matches a Bellhaven listing', f.match, [['yes', 'Yes'], ['possible', 'Possibly'], ['no', 'No']], 'crm')}
-    ${select('care', 'Care type', f.care, options('care_type'), 'crm')}${select('status', 'Status', f.status, options('status'), 'crm')}
-    <button data-act="elsewhere">Shortcut: listed by Bellhaven, filed elsewhere</button></div>`;
-  if (!rows.length) return h + noResults();
-  h += '<div class="scroll"><table><thead><tr><th>Account name</th><th>Parent</th><th>Location</th><th>Care type</th><th>Status</th><th>Listing</th><th></th></tr></thead><tbody>';
+  const columns = crmColumns();
+  const all = [...accounts()].sort((a, b) => a.name.localeCompare(b.name));
+  const rows = Tables.apply('crm', all, columns, a => [a.name, a.parent_name, a.billing_city, a.billing_street, a.billing_zip, a.account_id].join(' '));
+  let h = `<div class="toolbar">${searchBox('crm', 'Search name, parent, city, ZIP')}
+    ${select('bellhaven', 'Parent is Bellhaven', ['Yes', 'No'])}
+    ${select('linked', 'Linked to a Bellhaven listing', Object.values(MATCH).map(m => m[0]))}
+    <button class="${shortcutOn() ? 'primary' : ''}" data-act="elsewhere" aria-pressed="${shortcutOn()}">Listed by Bellhaven, filed elsewhere</button></div>
+    ${shortcutOn() ? '<div class="banner info">Shortcut on: showing records <strong>linked to a Bellhaven listing</strong> whose <strong>CRM parent is not Bellhaven</strong> (another operator or blank).</div>' : ''}
+    ${Tables.bar('crm', columns, rows.length, all.length)}`;
+  h += `<div class="scroll"><table>${Tables.head('crm', columns)}<tbody>`;
   h += rows.map(a => `<tr class="click" data-acct="${a.account_id}"><td><button class="link" data-acct="${a.account_id}">${esc(a.name)}</button></td><td>${a.parent_id ? esc(parentName(a)) : '<span class="none">No parent</span>'}</td><td>${esc(a.billing_city)}, ${esc(a.billing_state)}</td><td>${esc(a.care_type)}</td>
     <td>${pill([a.status, a.status === 'Active' ? 'ok' : ''])}${approvedNote(a)}</td><td>${pill(MATCH[a.match])}</td><td><button data-compare="crm:${a.account_id}">Compare</button></td></tr>`).join('');
-  return h + `</tbody></table></div><div class="count">Showing ${rows.length} of ${accounts().length} facility accounts (parent company records are not listed)${esc(stale())}</div>`;
+  return h + `</tbody></table></div>${rows.length ? '' : noResults('crm')}<div class="count">Facility accounts only; parent company records are not listed.</div>${stale()}`;
 }
 
+const comColumns = () => [
+  { key: 'community', label: 'Community', kind: 'text', get: c => c.name },
+  { key: 'address', label: 'Address', kind: 'text', get: c => `${c.street}, ${c.city}, ${c.state} ${c.zip}` },
+  { key: 'care', label: 'Care offerings', kind: 'values', get: c => c.care },
+  { key: 'status', label: 'Match status', kind: 'values', get: c => CSTAT[comStatus(c)][0] },
+];
+
 function comTab() {
-  if (!data.snapshot) return emptyNever();
-  const f = ui.com;
-  const q = f.q.toLowerCase();
-  const inGroup = status => !f.status || (f.status === 'any' ? ['matched', 'change', 'approved', 'rejected'].includes(status) : status === f.status);
-  const rows = communities().filter(c => (!q || [c.name, c.street, c.city, c.zip, c.care.join(' ')].join(' ').toLowerCase().includes(q)) && inGroup(comStatus(c)))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  let h = `<div class="toolbar"><input type="search" data-in="q" data-scope="com" value="${esc(f.q)}" placeholder="Search name, address, care" aria-label="Search communities">
-    ${select('status', 'Match status', f.status, [['any', 'Matched (any)'], ...Object.entries(CSTAT).map(([k, v]) => [k, v[0]])], 'com')}</div>`;
-  if (!rows.length) return h + noResults();
-  h += '<div class="scroll"><table><thead><tr><th>Community</th><th>Address</th><th>Care offerings</th><th>Match status</th><th></th></tr></thead><tbody>';
+  const operator = `<label class="f">Operator<select data-operator>${data.operators.map(o => `<option value="${esc(o.id)}" ${ui.operator === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`;
+  if (!data.snapshot) return `<div class="toolbar">${operator}</div>${emptyNever()}`;
+  const columns = comColumns();
+  const all = communities().filter(c => (c.operator ?? 'bellhaven') === ui.operator).sort((a, b) => a.name.localeCompare(b.name));
+  const rows = Tables.apply('com', all, columns, c => [c.name, c.street, c.city, c.zip, c.care.join(' ')].join(' '));
+  let h = `<div class="toolbar">${operator}${searchBox('com', 'Search name, address, care')}</div>${Tables.bar('com', columns, rows.length, all.length)}`;
+  h += `<div class="scroll"><table>${Tables.head('com', columns)}<tbody>`;
   h += rows.map(c => `<tr><td><strong>${esc(c.name)}</strong>${c.inDirectory ? '' : '<div class="sub">Announced on the website, not in its directory</div>'}</td><td>${esc(c.street)}<div class="sub">${esc(c.city)}, ${esc(c.state)} ${esc(c.zip)}</div></td><td>${esc(c.care.join(', '))}</td><td>${pill(CSTAT[comStatus(c)])}</td><td><button data-compare="com:${esc(c.slug)}">Compare</button></td></tr>`).join('');
-  return h + `</tbody></table></div><div class="count">Showing ${rows.length} of ${communities().length}${esc(stale())}</div>`;
+  return h + `</tbody></table></div>${rows.length ? '' : noResults('com')}${stale()}`;
+}
+
+/* The column-filter menu, placed under the heading that opened it. */
+function renderPopover() {
+  const layer = $('#pop');
+  const open = ui.pop;
+  if (!open || !data.snapshot || ui.detail || ui.compare || ui.tab !== open.table) { ui.pop = null; layer.innerHTML = ''; return; }
+  const source = {
+    queue: () => [queueColumns(), byStatus(ui.view)],
+    crm: () => [crmColumns(), accounts()],
+    com: () => [comColumns(), communities().filter(c => (c.operator ?? 'bellhaven') === ui.operator)],
+  }[open.table];
+  const [columns, rows] = source();
+  const column = columns.find(c => c.key === open.key);
+  const anchor = document.querySelector(`[data-col="${open.key}"]`);
+  if (!column || !anchor) { ui.pop = null; layer.innerHTML = ''; return; }
+  layer.innerHTML = `<div class="pop" role="dialog" aria-label="Filter by ${esc(column.label)}">${Tables.popover(open.table, column, rows)}</div>`;
+  const box = anchor.getBoundingClientRect();
+  const menu = layer.firstElementChild;
+  menu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${box.bottom + 4}px`;
 }
 
 /* ---------- render, server calls, events ---------- */
@@ -277,7 +314,15 @@ function render() {
   if (!data) return;
   renderRun();
   renderTabs();
+  // Re-rendering replaces the inputs, so put the cursor back where it was.
+  const focused = document.activeElement?.id;
+  const position = document.activeElement?.selectionStart;
   $('#main').innerHTML = banner() + (ui.detail ? detail() : ui.compare ? compareView() : ui.tab === 'queue' ? queue() : ui.tab === 'crm' ? crmTab() : comTab());
+  renderPopover();
+  if (focused === 'search' || focused === 'coltext') {
+    const again = document.getElementById(focused);
+    if (again) { again.focus(); again.setSelectionRange(position, position); }
+  }
 }
 
 let timer = null;
@@ -355,12 +400,20 @@ async function decide(decision, note) {
 }
 
 document.addEventListener('click', async event => {
-  const target = event.target.closest('[data-tab],[data-view],[data-act],[data-open],[data-compare],[data-acct]');
-  if (!target || !data) return;
+  if (!data) return;
+  const target = event.target.closest('[data-tab],[data-view],[data-act],[data-open],[data-compare],[data-acct],[data-col],[data-clear],[data-unfilter]');
+  if (!target) {
+    if (ui.pop && !event.target.closest('.pop')) { ui.pop = null; renderPopover(); }
+    return;
+  }
   const d = target.dataset;
+  if (d.col) { ui.pop = ui.pop?.key === d.col ? null : { table: d.table, key: d.col }; return renderPopover(); }
+  if (d.unfilter) { if (d.unfilter === 'q') Tables.of(d.table).q = ''; else Tables.set(d.table, d.unfilter, null); return render(); }
+  if (d.clear) { Tables.clear(d.clear); ui.pop = null; return render(); }
+  ui.pop = null;
   if (d.compare) { const [kind, ...rest] = d.compare.split(':'); ui.compare = { kind, id: rest.join(':') }; ui.detail = null; close(); }
   else if (d.open) { if (!proposalOf(d.open)) return; ui.detail = d.open; ui.compare = null; close(); window.scrollTo(0, 0); }
-  else if (d.acct) return drawer(d.acct);
+  else if (d.acct) { renderPopover(); return drawer(d.acct); }
   else if (d.tab) { ui.tab = d.tab; ui.detail = ui.compare = null; close(); }
   else if (d.view) ui.view = d.view;
   else if (d.act === 'run') { await post('/api/run', {}); return refresh(); }
@@ -370,29 +423,36 @@ document.addEventListener('click', async event => {
   else if (d.act === 'confirm-approve') return decide('approved', '');
   else if (d.act === 'confirm-reject') return decide('rejected', $('#why').value.trim());
   else if (d.act === 'undo') return decide('pending', '');
-  else if (d.act === 'clear') { ui.q = ui.type = ui.strength = ''; ui.crm = { q: '', parent: '', match: '', care: '', status: '' }; ui.com = { q: '', status: '' }; }
-  else if (d.act === 'elsewhere') ui.crm = { q: '', parent: 'no', match: 'yes', care: '', status: '' };
+  else if (d.act === 'elsewhere') {
+    const on = shortcutOn();
+    Tables.clear('crm');
+    if (!on) for (const [key, value] of Object.entries(SHORTCUT())) Tables.set('crm', key, value);
+  }
   render();
 });
 
 document.addEventListener('change', event => {
   const t = event.target;
-  if (t.dataset.pick) ui.pick[t.dataset.pick] = t.value;
-  else if (t.dataset.in && t.tagName === 'SELECT') (t.dataset.scope ? ui[t.dataset.scope] : ui)[t.dataset.in] = t.value;
-  else return;
+  const d = t.dataset;
+  if (d.pick) ui.pick[d.pick] = t.value;
+  else if (d.select) Tables.set('crm', d.select, t.value ? [t.value] : null);
+  else if (t.hasAttribute('data-operator')) ui.operator = t.value;
+  else if (d.val !== undefined) {
+    const current = new Set(Tables.of(d.table).filters[d.key] ?? []);
+    if (t.checked) current.add(d.val); else current.delete(d.val);
+    Tables.set(d.table, d.key, [...current]);
+  } else return;
   render();
 });
 
 document.addEventListener('input', event => {
   const t = event.target;
-  if (t.type !== 'search') return;
-  (t.dataset.scope ? ui[t.dataset.scope] : ui)[t.dataset.in] = t.value;
-  const position = t.selectionStart;
+  if (t.dataset.search) Tables.of(t.dataset.search).q = t.value;
+  else if (t.dataset.coltext) Tables.set(t.dataset.table, t.dataset.coltext, t.value);
+  else return;
   render();
-  const again = $('input[type=search]');
-  again.focus();
-  again.setSelectionRange(position, position);
 });
 
-document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { ui.pop = null; renderPopover(); close(); } });
+window.addEventListener('scroll', () => { if (ui.pop) { ui.pop = null; renderPopover(); } }, { passive: true });
 refresh();

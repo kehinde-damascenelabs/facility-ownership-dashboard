@@ -5,11 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { ROOT, loadConfig, dbPath, port } = require('./config');
 const { openDb } = require('./db');
+const OPERATORS = require('./operators');
 const { runCheck, sources } = require('./pipeline');
 
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/table.js': ['table.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
 };
 const HEADERS = {
@@ -44,7 +46,7 @@ function createServer({ db, source }) {
       const [file, type] = FILES[req.url];
       return send(res, 200, fs.readFileSync(path.join(ROOT, 'public', file)), type);
     }
-    if (req.method === 'GET' && req.url === '/api/state') return send(res, 200, { ...db.state(), step });
+    if (req.method === 'GET' && req.url === '/api/state') return send(res, 200, { ...db.state(), step, operators: OPERATORS });
 
     if (req.method !== 'POST') return send(res, 404, { error: 'Not found' });
     if (req.headers.origin !== `http://${req.headers.host}` || req.headers['content-type'] !== 'application/json') {
