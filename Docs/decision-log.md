@@ -19,7 +19,7 @@ Phone numbers, people's names, record IDs and billing amounts are left out of th
 | Field differences on those 30 records | 42, on 23 of the records. 7 records are fully clean |
 | Bellhaven accounts not on the website | 3 (Alliance, Coldwater, Sandusky) |
 | Other records sharing an address with a community | 9 possible matches, plus 1 at the Sandusky address |
-| Review items | 59 across 32 facilities: 40 ready to approve, 10 need judgment, 3 recommend no change, 6 wait on another item |
+| Review items | 59 across 32 facilities: 39 ready to approve, 11 need judgment, 3 recommend no change, 6 wait on another item |
 
 After my decisions and a fresh check: **0 items need a decision, 7 are unresolved, 34 of 35 listings are linked**, and the check reports nothing new.
 
@@ -28,8 +28,10 @@ After my decisions and a fresh check: **0 items need a decision, 7 are unresolve
 | Approved and applied to the simulated CRM, each read back | 52 |
 | Approved with no CRM change (keep as is, or "same facility") | 5 |
 | Unresolved, with a reason | 7 |
-| Rejected, with a reason | 2 (one item; I corrected my reason, and both rows stay in the history) |
-| **Total** | **66** |
+| Rejected, with a reason | 1 |
+| **Total** | **65** |
+
+These 65 were recorded on the code as it stands after the independent reviews. I first recorded the same decisions on the earlier code, then fixed what the reviews found, reset the simulated CRM and recorded everything again, so that the record comes from the code being submitted. The first run's history was set aside, not deleted (`data/simulator/review.*.bak.db`).
 
 The 52 applied changes: 5 parent corrections (3 direct, 2 keep-and-create), 4 missing accounts created, 2 duplicates marked, 8 names, 14 phones, 14 administrators added, 1 ZIP, 3 accounts flagged "Needs Review", 1 contact moved. Facility accounts went from 115 to 121 and contacts from 67 to 81.
 
@@ -38,7 +40,8 @@ The 52 applied changes: 5 parent corrections (3 direct, 2 keep-and-create), 4 mi
 A shared address is a reason to look, not proof.
 
 - **Linked**: the street address matches **and** the name, phone or administrator also matches. Or the name matches in the same city **and** the phone or administrator confirms it.
-- **Possible match**: the address matches and nothing else does. A possible match never changes the CRM. The reviewer is asked whether it is the same facility.
+- **Possible match**: exactly one kind of evidence. The address matches and nothing else does; or only the name matches, in the same city; or only the phone; or only the administrator, in the same city. A possible match never changes the CRM. The reviewer is asked whether it is the same facility, and no new account is proposed for the listing while the question is open. In this data all the possible matches but one share only an address. The one exception shares part of a name (Union Square).
+- **One record stands for one community.** If a record matched two listings, the listing it matches on more points would keep it and the other would get a question.
 - The **current CRM parent is never used** to link a record, because the parent is the thing being checked.
 
 Each difference on a linked record is its own item with its own decision, so settling one never hides another.
@@ -62,7 +65,7 @@ Each difference on a linked record is its own item with its own decision, so set
 | Bellhaven of Tiffin | Name and street address match. Filed under Cedar Trail Communities | Revenue **and** an unpaid balance | Keep the account, its parent and billing history. Create a new account under Bellhaven. Set `chow_current_account` on the old account to the new ID | Approved |
 | Bellhaven of Marietta | Name and street address match. Filed under Cedar Trail Communities | Revenue **and** an unpaid balance | Same as Tiffin | Approved |
 
-The keep-and-create change is safe to repeat. Before creating, it looks for an account under Bellhaven with the same name and address and reuses it. It re-reads the old account's parent and billing figures at the moment of writing and stops if they changed.
+The keep-and-create change is safe to repeat. A create is sent at most once per approval: the new account's ID is saved with the attempt, also when a later step of that attempt fails, and a later attempt looks that record up before it would create anything. It also looks for any account with the same name and address, under any parent, and stops if it finds one it cannot explain. If the Bellhaven account already exists, nothing is created and the old account is only pointed at it. Every parent change re-reads the billing figures at the moment of writing: a direct correction stops if an unpaid balance has appeared, and a keep-and-create stops if the balance is gone.
 
 ### 2. Communities with no CRM account
 
@@ -88,7 +91,7 @@ The keep-and-create change is safe to repeat. Before creating, it looks for an a
 | --- | --- | --- | --- |
 | Bellhaven Care Center of Alliance | No listing matches by address, name, phone or administrator. No revenue, no contacts | Set status "Needs Review" and add a dated note: not on the operator's website, operator unverified. The parent is not changed | Approved |
 | Bellhaven of Coldwater | Same | Same | Approved |
-| Bellhaven of Sandusky | Same, but it has revenue and an unpaid balance, so it must not be re-parented or made Inactive | Same flag and note | Approved |
+| Bellhaven of Sandusky | Same, but it has revenue and an unpaid balance, so it must not be re-parented or made Inactive. Another operator has a record at its address (next row) | Same flag and note | Approved, as a judgment call with my reason. The tool does not recommend this one by itself, because the operator question is open. I flagged it because that question cannot be settled from the website or the CRM, and until it is the record should not read as a current Bellhaven community. The flag changes neither the parent nor the billing history |
 | Sandusky, the other record at its address | "Millstone Care of Sandusky", under Millstone Health Partners, has the same address and care type, no contacts and no revenue | If the new operator is confirmed: set `chow_current_account` on the Bellhaven record to the Millstone record. Nothing is created, because the new account already exists | **Unresolved.** The website shows Bellhaven no longer lists it. It does not show who operates it now |
 
 A missing listing means the operator stopped advertising the facility. It does not say whether it was sold or closed, so the parent stays as it is until someone confirms.
@@ -130,6 +133,63 @@ The first implementation's audit counted 42 differences across 30 confidently li
 - 2 are the keep-and-create ownership items for Tiffin and Marietta.
 - 6 sit on records that are being retired, not corrected: the phone and administrator on the two accounts kept for billing (the published phone goes on the new account, and the administrator becomes an item once it exists) and on the Owosso duplicate (covered by the duplicate and contact items).
 
+## Independent check of the findings
+
+A separate reviewer agent, which had not seen the tool's reasoning, re-derived the comparison from the saved website pages and CRM data with its own scripts, and only then opened the tool's output.
+
+- It reached the same 35 communities and the same 29 linked main records, account for account.
+- It checked all 59 items against the source data and found no wrong link, no wrong value and no difference that does not exist.
+- It counted 40 field differences on those 29 records. The 42 above is the same 40 plus the 2 on the Owosso duplicate.
+
+What it raised, and what was done:
+
+| Point raised | Outcome |
+| --- | --- |
+| It would rule out "Union Square Senior Living" and create the account, where the tool asks a person first | That is the decision I recorded. The tool still asks, because a similar name in the same city is worth one question |
+| It judged the Harborview records at both Erie and Port Clinton to be almost certainly the same buildings | I confirmed Erie and left Port Clinton unresolved, because only Erie has a second signal (the name). If you accept "same address, same care type, operator known to have been acquired" as enough, Port Clinton becomes a duplicate too |
+| No account in the CRM has the status "Needs Review" today; only Active and Inactive appear | The assignment names it as an allowed status. Whether the live API accepts it is now on the unverified list |
+| Sandusky's "Needs Review" flag was offered as ready to approve while the question about its new operator was still open | Changed. That flag is now a judgment item that tells the reviewer to settle the operator question first |
+| On the two accounts kept for billing, the approver did not see the two phone values | Changed. The ownership item now shows both numbers |
+| "Name and street address match" was shown for a record whose name is only a spelling variant | Changed. It now reads "Name (written differently)" |
+| The other operator's Sandusky record showed as "Not related" in the accounts table | Changed. It now shows as "Possible new operator" |
+| Four accounts end up with two contacts titled Administrator | Known and left as is. The website shows who the administrator is now, not what happened to the previous person, so the tool does not propose changing the earlier contact |
+| The parent-company account has no address although the website footer shows a head office | Outside the scope of facility accounts. Noted only |
+
+### Code review and configuration audit
+
+Two more reviewer agents read the code and the configuration. They did not change any finding above, but they found ways the tool could have done the wrong thing under conditions this data does not happen to contain. Each was fixed and has a test.
+
+| What could have gone wrong | Now |
+| --- | --- |
+| A create that succeeded, but whose read-back did not match, could be sent again on retry and make a second account | A create is sent once per approval. The new ID is kept, and the account is then compared with the website like any other record |
+| A direct parent correction did not re-check the billing rule at the moment of writing | It does. If an unpaid balance appeared since the review, the write stops and a new check proposes keep-and-create |
+| A record with the listing's exact name in the same city, at another address, was ignored, so a new account looked ready to create | It is a possible match, and nothing is created until a person rules on it |
+| Confirming "same facility" was forgotten after the first correction it allowed, when that correction added no new evidence | The ruling holds while the listing, the record, the published address and the evidence it rested on stay the same |
+| An ownership change would create a new account even when the Bellhaven account already existed | It points the old account at the existing one and creates nothing |
+| One record that matched two listings got two contradictory sets of proposals | One record, one community. The other listing gets a question |
+| Resetting the simulated CRM could lose recent decisions | Fixed, and proven on this run's own data: all 66 earlier decisions survived the reset |
+| A scheduled check could save an out-of-date picture if a change was approved while it was reading | The check is refused and the next one goes through |
+| The token or the workspace address could end up in an error message | Error text is built only from the request path and a short code, and the token and host are blanked out of anything the CRM sends back |
+
+### Second code review, of the fixes
+
+A further reviewer agent then read the changed code and tried to break it with its own scripts. It found nothing Critical and confirmed the retry and billing fixes above: failing each request in turn, before and after it was carried out, never produced a second record or a false "applied". It found five more ways to a wrong or hidden result, none of which the current data contains. Each was fixed and has a test that fails without the fix.
+
+| What could have gone wrong | Now |
+| --- | --- |
+| A record already linked to one community could still be confirmed as a second one. That second listing was then left with no account, no proposal to create one, and shown as settled | A weaker match on a record that already stands for another community cannot be approved. It can only be ruled out, and then a new account is proposed |
+| A "different facility" ruling kept standing after the record gained the published phone or administrator, so a new account still looked ready to create | A ruling is tied to the evidence it was given on. "Different" is asked again when new evidence points to the record; "same" is asked again when the evidence it rested on is gone |
+| Website text with no digits in the phone field, such as "Coming soon", matched every CRM record that has no phone | Nothing to compare is not a match. Such text is shown, is not compared, and is never written to the CRM as a phone |
+| The site reader skipped a field whose HTML tag carried an attribute, which then read as "not published" | Tags with attributes are read, and the check stops if any labelled field on a page was not read together with its value |
+| A contact that the CRM stored without its title dropped off the worklist, because the person was then "on the account" | A published administrator who is a contact with no title is its own item: set the title. No second contact is created |
+| A token that the CRM repeated far into a long error page could survive in part, because the text was shortened before it was blanked | The whole text is blanked first. The host is hidden with or without its port, in any letter case |
+
+Smaller points from the same review, also fixed: a create no longer reports a record the reviewer ruled out as "the account already in the CRM"; a duplicate is not recommended when marking it would leave the community with no Active record; two accounts kept for billing for one community no longer block each other; a billing rule that cannot be checked, because the CRM left the figures out, does not pass; and resetting the simulated CRM sets the decisions aside before it touches anything else. Five tests whose names promised more than they proved were extended or replaced.
+
+Known and left as is: an ownership item that is waiting for another record's parent to be corrected keeps waiting if the reviewer rejects that correction. It stays visible as waiting, so it is not lost, but nothing prompts a second look.
+
+These last fixes were tested, and each new test was shown to fail without its fix, but they have not had a review of their own.
+
 ## Where my judgment differs from the first implementation
 
 | Case | First implementation | This run | Why |
@@ -156,5 +216,7 @@ Marking these unresolved is a local note. It changes no CRM status.
 
 ## What has not been verified
 
+- **The "Needs Review" status.** The assignment lists it as a valid status, but no account uses it today. The first live approval of a "Needs Review" flag is the test.
 - **The live write contract.** The API description lists the create and update endpoints without their fields. The simulated CRM assumes the same field names that reads return. The first authorised live write of each kind (account update, account create, contact create, contact move) has to be read back before the rest are sent. The tool does this read-back on every write and reports a failure if the value did not stick.
 - **The live CRM.** No change has been applied to it, so the "corrected CRM" outcome is still open.
+- **One retry case that cannot be closed from this side.** If the CRM creates an account, loses the answer, and also stores the account without its name or address, a later approval cannot find it and would create another. Every other interrupted create is covered by tests. The real API would need an idempotency key to close this last case.

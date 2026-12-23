@@ -40,8 +40,8 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Clean matches | Met | n/a | 7 linked records agree on every field and produce no item |
 | Corrections | Met | Not verified | 5 parent corrections and 31 other field differences, each its own item. Applied and read back in the simulated CRM |
 | Missing accounts | Met | Not verified | Amberly Manor, Batavia, Carlisle. The same-named record in another state is not touched |
-| Possible duplicates | Met | Not verified | Owosso proposed as a duplicate. 9 other records are raised as possible matches and change nothing without a reviewer's ruling |
-| Under Bellhaven, no longer on the site | Met | Not verified | Alliance, Coldwater, Sandusky flagged "Needs Review" with a note, as their own approved items |
+| Possible duplicates | Met | Not verified | Owosso proposed as a duplicate. 9 other records are raised as possible matches and change nothing without a reviewer's ruling. A record with only the name, only the phone or only the administrator in common is raised the same way (none occurs in this data; covered by tests) |
+| Under Bellhaven, no longer on the site | Met | Not verified | Alliance, Coldwater, Sandusky flagged "Needs Review" with a note, as their own approved items. Sandusky's flag is a judgment item, because another operator's record sits at its address. If a flagged community is listed again, setting it back to Active is offered as its own item |
 
 ### Named cases
 
@@ -51,9 +51,9 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Goshen | A phone-only difference must appear in the queue | Met | Its one item is the phone. `findings.test.js` |
 | Port Clinton | The Harborview record is unresolved, with no inactivation; the Bellhaven record's phone is separate | Met | Real data: marked unresolved, the record stayed Active with no duplicate pointer, the phone was decided on its own |
 | Tiffin, Marietta | Keep the account, create a new one, link them | Met | Real data, both applied and read back |
-| Safe retries for ownership change | A retry never creates a second account | Met | `apply.test.js`: lost answer after create, failed link, lost answer after link, parent changed meanwhile, billing figures changed meanwhile |
+| Safe retries for ownership change | A retry never creates a second account | Met | `apply.test.js`: lost answer after create, failed link, lost answer after link, a read-back that does not match, a read-back that cannot be read, a CRM that silently drops the parent or the address, parent changed meanwhile, billing figures changed meanwhile, and an account that already exists under the new parent. One case stays open and is named in the decision log: an answer that is lost and a record stored without its name or address |
 | Owosso | Duplicate; say what happens to the contact on the extra record; the other phone's origin is unknown | Met | Duplicate marked, contact moved as its own decision, phone left on the inactive record and stated as unexplained |
-| Sandusky | Compare both records; new owner unverified | Met | Flagged for review. The other operator's record is shown beside it as a lead, left unresolved |
+| Sandusky | Compare both records; new owner unverified | Met | The other operator's record is shown beside it as a lead and is left unresolved. The flag was approved as a judgment call with a reason; the tool does not recommend it by itself while the operator question is open |
 
 ## Review app
 
@@ -63,7 +63,7 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Approve, Reject, Unresolved with a reason | Met | Met | A reason is required to reject or mark unresolved, and for any approval where the tool has no recommendation. Checked in the browser and in `server.test.js` |
 | Approved writes go through the CRM API | Met | **Not verified** | The simulated CRM speaks the same routes. Its write fields are an assumption, because the API description lists the endpoints without their fields |
 | Live writes need separate approval | Met | Met by design, never exercised | Two settings must both be set. `safety.test.js` proves no write leaves otherwise |
-| A saved approval is not sent when writes are enabled | Met | Met by design, never exercised | No code path sends a stored decision. Each target has its own database. `safety.test.js` |
+| A saved approval is not sent when writes are enabled | Met | Met by design, never exercised | No code path sends a stored decision. Each target has its own database. `safety.test.js` proves it through the app's own start-up path, with the switch off and on |
 | Three tabs in order: CRM Accounts, Source Listings, Review Queue | Met | | |
 | Search, column-header filters, visible filters, one-click clearing | Met | | Checked in the browser |
 | Side-by-side comparison from either data view | Met | | Row click in either table, and from the queue |
@@ -80,7 +80,9 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Scheduled and manual runs use the same pipeline | Met | Met | Both call `runCheck`. The wrapper was run once and recorded as a "schedule" run |
 | Reruns skip unchanged decisions | Met | Met | Real data: after all decisions, a fresh check reports 0 new. Billing amounts and timestamps are not part of an item's fingerprint. `pipeline.test.js` |
 | A material change needs a fresh review | Met | n/a | `pipeline.test.js`, `findings.test.js` |
-| A failed or incomplete fetch creates no misleading findings | Met | Met | Forced a website failure on the real setup: exit code 1, findings unchanged, header names the source. `pipeline.test.js`, `scrape.test.js` |
+| A failed or incomplete fetch creates no misleading findings | Met | Met | Forced a website failure on the real setup: exit code 1, findings unchanged, header names the source. Tests cover a short CRM list, an empty CRM list, contacts without their accounts, a repeated or short directory, a home page that is not the real one, and a page field that may have been renamed. `pipeline.test.js`, `scrape.test.js` |
+| A check and an approval that overlap | Met | n/a | A check that was reading while a change was applied saves nothing. `pipeline.test.js` |
+| Settings are checked before anything runs | Met | Met | Missing values and the example values from `.env.example` stop the command with the setting's name and exit code 1. Tried on the real setup. `safety.test.js` |
 
 ## Billing procedure
 
@@ -90,6 +92,7 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Retry-safe, no second account | Met | Not verified | Find before create, and the retry tests above |
 | Otherwise change the parent directly | Met | Not verified | Lima, Zanesville, Findlay |
 | Both conditions are required, not either | Met | n/a | Lima has revenue and no balance and is updated directly. `findings.test.js` |
+| The rule is applied to the record as it is when the change is written | Met | Not verified | A direct correction stops if an unpaid balance appeared after the review; a keep-and-create stops if it is gone; a duplicate stops if a balance appeared. `apply.test.js` |
 | Confirmed duplicate: `duplicate_of_account` and Inactive, no merge or delete | Met | Not verified | Owosso, Erie |
 | A status or note change has its own justification and approval | Met | n/a | "Needs Review" is its own item. Marking something unresolved is local and changes no status |
 
@@ -97,22 +100,23 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 
 | Requirement | Simulated | Live |
 | --- | --- | --- |
-| The CRM reflects the approved corrections | Met: 52 changes applied and read back; a fresh check finds nothing new | **Unmet.** No change has been sent. It stays open until you authorise live writes, the approvals are repeated there, and each is read back |
+| The CRM reflects the approved corrections | Met: 52 changes applied and read back on the final code; a fresh check finds nothing new | **Unmet.** No change has been sent. It stays open until you authorise live writes, the approvals are repeated there, and each is read back |
 
 ## Submission material
 
 | Item | State |
 | --- | --- |
 | Working local app and setup commands | Met. `README.md` |
-| Focused tests | Met. `npm test` |
+| Focused tests | Met. `npm test`, 138 tests, all passing. The agent that built the tool wrote them. Two independent code reviews then pointed out tests whose names promised more than they proved, and those were rewritten. The tests added for the second review were each shown to fail without the fix they cover |
 | Decision log | Met. `Docs/decision-log.md` |
 | README in your voice | Partial. Drafted. Links, time estimate and your own confirmation of the decisions are marked for you |
 | Form writeup | Partial. Drafted in `Docs/form-writeup-draft.md` with the same markers |
 | Two-minute script | Met for rehearsal. The final recording, which must show a change in the assessment CRM browser, depends on live writes |
-| Token kept out of code, logs and commits | Met. The files and the commit history were searched for the token and the workspace addresses before each commit |
+| Token kept out of code, logs and commits | Met. The files and the commit history were searched for the token and the workspace addresses. Error messages are built so that neither can appear in a log, the database or the screen, and tests prove it |
 
 ## What I would not claim
 
 - That the live API accepts the writes. It has not been tried.
+- That the live API accepts the status "Needs Review". The assignment names it, and no account uses it today.
 - That the three judgment calls that depart from the first implementation (Erie, Willow Creek, Union Square) are settled. They are argued in the decision log and are yours to confirm.
 - That a second operator works. The structure allows it; nothing proves it.

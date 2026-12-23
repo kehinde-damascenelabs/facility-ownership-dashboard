@@ -31,7 +31,7 @@ Needs Node.js 24 or later. There are no packages to install.
 Copy-Item .env.example .env
 ```
 
-Fill in the three values in `.env` from the assessment workspace (`BELLHAVEN_SITE_URL`, `CRM_API_BASE`, `CRM_API_TOKEN`). The file is ignored by git.
+Fill in the three values in `.env` from the assessment workspace (`BELLHAVEN_SITE_URL`, `CRM_API_BASE`, `CRM_API_TOKEN`). The file is ignored by git. Every command checks its settings first and stops with the name of the setting if one is missing or still holds the example value.
 
 ```powershell
 npm run sim:seed
@@ -58,13 +58,14 @@ Other commands:
 A shared address is a reason to look, not proof.
 
 - A record is **linked** to a listing when the street address matches **and** the name, phone or administrator also matches. Or when the name matches in the same city and the phone or administrator confirms it.
-- A record that shares only the address is a **possible match**. It never changes the CRM. The reviewer is asked whether it is the same facility, and the answer feeds back into matching.
+- A record with only one of those in common (only the address, only the name in the same city, only the phone, or only the administrator in the same city) is a **possible match**. It never changes the CRM. The reviewer is asked whether it is the same facility, the answer feeds back into matching, and no new account is proposed for the listing while the question is open.
+- One record stands for one community. If a record matched two listings, the stronger match keeps it and the other listing gets a question.
 - The record's **current parent is never used** to link it, because the parent is what is being checked.
 - "Rd" and "Road", "Centre" and "Center", and similar spellings are treated as the same before comparing.
 
 Once a record is linked, each field that differs (name, parent, address, phone, administrator, care type) becomes its own item. Approving the parent correction on an account does not approve its phone.
 
-**Ownership changes follow the billing rule.** If the account has revenue history **and** an unpaid balance, it is kept as it is, with its parent and billing history. A new account is created under the correct parent and `chow_current_account` on the old account points to it. Otherwise the parent is corrected on the existing account.
+**Ownership changes follow the billing rule.** If the account has revenue history **and** an unpaid balance, it is kept as it is, with its parent and billing history. A new account is created under the correct parent and `chow_current_account` on the old account points to it. If the account under the correct parent already exists, nothing is created and the old account is only pointed at it. Otherwise the parent is corrected on the existing account. The billing figures are read again at the moment of writing, and the change stops if they no longer fit the rule.
 
 **Duplicates are never merged or deleted.** The extra record gets `duplicate_of_account` and status Inactive.
 
@@ -74,14 +75,16 @@ Once a record is linked, each field that differs (name, parent, address, phone, 
 - `CRM_TARGET=live` points it at the real CRM, **read-only**. Approvals are saved but not sent.
 - Only `CRM_LIVE_WRITES=enabled` together with `CRM_TARGET=live` lets a write through.
 - **A saved approval is never sent later.** A change is sent in the same step as the approval click or not at all. Decisions made against the simulated CRM do not count against the live one; each has to be approved again there.
-- Every write is: read the record, stop if the change is already there or the record has moved on, write, read back. Creating an account looks for an existing match first, so approving twice cannot create two. A failed change can be retried safely.
+- Every write is: read the record, stop if the change is already there or the record has moved on, write, read back. Only a confirmed read-back counts as applied.
+- A create is sent at most once per approval. The new record's ID is saved with the attempt, also when a later step of that attempt fails, and a later attempt looks that record up, and looks for any account with the same name and address, before it would create anything. So a failed change can be approved again safely.
 
 ## Running it daily
 
 `schedule/` holds a Windows scheduled task definition that is **created disabled**, and a commented-out cron line. Both call `npm run check`, which runs the same code as the **Run Check** button. See [schedule/README.md](schedule/README.md).
 
 - A check only reads. It never sends a change.
-- If the website or the CRM cannot be read completely, the check is recorded as failed and the saved findings are left exactly as they were.
+- If the website or the CRM cannot be read completely, the check is recorded as failed and the saved findings are left exactly as they were. The failure names the source and the request, never the address.
+- If a change is approved in the dashboard while a scheduled check is reading the CRM, that check saves nothing, because what it read may predate the change. The next one goes through.
 - An item that was already decided stays decided while its evidence and proposed action are unchanged. If either changes in a way that matters, the item reopens with the earlier decision shown beside it. Billing amounts and timestamps do not reopen anything.
 
 ## What the check found
@@ -102,10 +105,10 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 What checked the agent's work:
 
-- **Automated tests** (`npm test`) cover the matching rules, the named cases, the write path and its retries, rerun behaviour and failure handling, using invented data.
+- **Automated tests** (`npm test`, 138 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
 - **The real data.** The agent drove the dashboard in a browser against the simulated CRM for the named cases, and every applied change was read back.
 - **A cross-check between the two runs.** The first run's audit counted 42 differences across 30 linked records. The second engine, written separately, arrives at the same numbers.
-- **Separate reviewer agents** that had not seen the reasoning: a code review, a configuration audit, and an independent re-derivation of the differences from the saved website pages and CRM data.
+- **Separate reviewer agents** that had not seen the reasoning: a code review, a configuration audit, and an independent re-derivation of the differences from the saved website pages and CRM data. The re-derivation found no wrong link and no wrong value. The code review found two ways a retry or a late change in billing could have produced a wrong write; both were fixed and tested, and the whole review was then recorded again on the fixed code. What each review raised is in the decision log.
 - **A hard limit on writes.** The agent was only allowed to read from the assessment CRM.
 
 Where the second run disagrees with the first, the decision log says so and why.

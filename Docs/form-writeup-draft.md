@@ -12,7 +12,7 @@ Facility ownership in the CRM goes stale whenever an operator buys, sells or ren
 
 **What I built**
 
-A local dashboard that reads every community from the operator's website and every facility account from the CRM, and turns each difference into one review item with its evidence and its exact effect. A reviewer approves, rejects, or marks it unresolved with a reason. Approved changes go through the CRM API with a read before and a read after, and can be retried safely. By default they go to a simulated copy of the CRM on my machine. The real CRM stays read-only until writes are switched on explicitly, and an approval saved earlier is never sent later.
+A local dashboard that reads every community from the operator's website and every facility account from the CRM, and turns each difference into one review item with its evidence and its exact effect. A reviewer approves, rejects, or marks it unresolved with a reason. Approved changes go through the CRM API with a read before and a read after. A create is sent at most once per approval, so a failed change can be approved again without making a second record. By default they go to a simulated copy of the CRM on my machine. The real CRM stays read-only until writes are switched on explicitly, and an approval saved earlier is never sent later.
 
 **How to run it**
 
@@ -20,7 +20,7 @@ Node.js 24, no packages to install. Copy `.env.example` to `.env` and fill in th
 
 **How matching works**
 
-A shared address is a reason to look, not proof. A record is linked to a listing only when the street address matches and the name, phone or administrator also matches. A record that shares only an address is a possible match: it never changes the CRM, and the reviewer is asked. The record's current parent is never used as evidence, because the parent is what is being checked. Once linked, every differing field is its own decision. Ownership changes follow the billing rule: an account with revenue history and an unpaid balance is kept, a new account is created under the right parent, and the old one points to it. Duplicates are flagged and made Inactive, never merged or deleted.
+A shared address is a reason to look, not proof. A record is linked to a listing only when the street address matches and the name, phone or administrator also matches. A record with only one thing in common, such as the address alone, is a possible match: it never changes the CRM, the reviewer is asked, and no new account is proposed meanwhile. The record's current parent is never used as evidence, because the parent is what is being checked. Once linked, every differing field is its own decision. Ownership changes follow the billing rule: an account with revenue history and an unpaid balance is kept, a new account is created under the right parent, and the old one points to it. Duplicates are flagged and made Inactive, never merged or deleted.
 
 **What it found**
 
@@ -28,7 +28,7 @@ A shared address is a reason to look, not proof. A record is linked to a listing
 
 **How AI was used, and how I checked it**
 
-I did the project twice. First I worked through it in phases with an AI coding agent. Then I gave a second agent (Claude, in Claude Code) one written brief and had it build an independent version, so I could compare the two. The checks: automated tests on invented data for every rule and named case; the agent driving the real dashboard against the simulated CRM with every write read back; separate reviewer agents for the code, the configuration, and an independent re-derivation of the differences from the raw pages and data; and a cross-check between the runs, where the second engine reproduced the first audit's count of 42 differences across 30 linked records. The agent could only read from the assessment CRM. Where the two runs disagree (three records), the decision log explains why. `[One sentence on what you checked yourself.]`
+I did the project twice. First I worked through it in phases with an AI coding agent. Then I gave a second agent (Claude, in Claude Code) one written brief and had it build an independent version, so I could compare the two. The checks: automated tests on invented data for every rule and named case; the agent driving the real dashboard against the simulated CRM with every write read back; separate reviewer agents for the code, the configuration, and an independent re-derivation of the differences from the raw pages and data (the re-derivation found no wrong link or value; the code review found two ways a retry or a late billing change could have caused a wrong write, which were fixed and tested before the review was recorded again; a second review of those fixes found five further edge cases, none present in the current data, which were also fixed and tested); and a cross-check between the runs, where the second engine reproduced the first audit's count of 42 differences across 30 linked records. The agent could only read from the assessment CRM. Where the two runs disagree (three records), the decision log explains why. `[One sentence on what you checked yourself.]`
 
 **What I would build next**
 
