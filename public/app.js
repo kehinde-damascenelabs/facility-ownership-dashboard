@@ -196,7 +196,7 @@ function listingsTab() {
   const c = S.counts;
   return renderTable({
     id: 'listings', columns, rows: S.listings, rowId: (l) => l.id,
-    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees. ${c.listingsPossible} have only possible matches and ${c.listingsMissing} have no account.`,
+    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees and no other record is in question. Possible matches only: ${c.listingsPossible}. No account: ${c.listingsMissing}.`,
   });
 }
 
@@ -274,9 +274,9 @@ function itemHtml(item) {
 
 function queueTab() {
   const c = S.counts;
-  const pills = [['needs', 'Needs decision', c.open], ['unresolved', 'Unresolved', c.unresolved], ['waiting', 'Waiting', c.waiting], ['decided', 'Decided', c.approved + c.rejected], ['all', 'All items', c.items], ['history', 'History', S.history.length]];
+  const pills = [['needs', 'Needs decision', c.open], ['unresolved', 'Unresolved', c.unresolved], ['waiting', 'Waiting', c.waiting], ['decided', 'Decided, no CRM change', c.approved + c.rejected], ['all', 'All items', c.items], ['history', 'History', S.history.length]];
   const pillsHtml = `<div class="pills">${pills.map(([key, label, n]) => `<button class="pill" data-act="queue-show" data-show="${key}" aria-pressed="${ui.queue.show === key}" type="button">${h(label)}<b>${n}</b></button>`).join('')}</div>`;
-  const lede = `<p class="lede">One row per facility, one decision per difference. <b>Ready to approve</b> means the evidence supports the change. <b>Needs your judgment</b> means it does not, and the tool recommends nothing. A facility is reconciled only when every one of its differences has a decision. ${c.ready} ready, ${c.judgment} need judgment, ${c.keep} recommend no change${c.failed ? `, ${c.failed} failed` : ''}.</p>`;
+  const lede = `<p class="lede">One row per facility, one decision per difference. <b>Ready to approve</b> means the evidence supports the change. <b>Needs your judgment</b> means it does not, and the tool recommends nothing. A facility is reconciled only when every one of its differences has a decision. A change that has been applied and read back leaves the queue and stays in History. ${c.ready} ready, ${c.judgment} need judgment, ${c.keep} recommend no change${c.failed ? `, ${c.failed} failed` : ''}.</p>`;
 
   if (ui.queue.show === 'history') {
     const rows = S.history.map((d) => `<tr><td class="num">${h(when(d.decidedAt))}</td><td><b>${h(d.facilityName)}</b><div class="sub">${h(d.title)}</div></td>
@@ -320,7 +320,7 @@ function queueTab() {
       <header>
         <h3>${h(first.facilityName)}</h3><span class="sub">${h(first.facilityPlace)}</span>
         ${listing ? badge(LISTING_LINK[listing.link]) : badge(ACCOUNT_LINK.not_listed)}
-        <span class="sub">${open} of ${plural(all.length, 'item')} need a decision</span>
+        <span class="sub">${open} of ${all.length} awaiting a decision</span>
         <span class="spacer"></span>
         ${recommended.length > 1 ? `<button class="btn small" data-act="approve-all" data-facility="${h(key)}" type="button">${ui.confirmAll === key ? `Confirm: approve ${recommended.length} recommended` : `Approve all recommended (${recommended.length})`}</button>` : ''}
         <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">Compare side by side</button>
@@ -454,7 +454,7 @@ async function decide(key, decision) {
     ok = out.apply.status !== 'failed';
     if (out.apply.status === 'applied') {
       ui.justDone.unshift({ facilityKey: item.facilityKey, title: item.title, message: out.apply.steps.at(-1), link: S.simulator && item.accountId ? `${S.simulator.browserUrl}account/${encodeURIComponent(item.accountId)}` : null });
-      toast(`Applied: ${item.facilityName}, ${item.title.toLowerCase()}. ${out.apply.steps.at(-1)}`);
+      toast(`Applied: ${item.facilityName}, ${item.title[0].toLowerCase()}${item.title.slice(1)}. ${out.apply.steps.at(-1)}`);
     } else if (out.apply.status === 'failed') toast(`The change did not complete: ${out.apply.error}`, 'bad');
     else if (out.apply.status === 'not_sent') toast('Saved, but not sent: writes to the live CRM are switched off.');
     else toast(decision === 'approve' ? 'Recorded. No CRM change was involved.' : decision === 'reject' ? 'Rejected and recorded with your reason.' : 'Marked unresolved with your reason.');
@@ -467,19 +467,27 @@ async function decide(key, decision) {
 }
 
 async function approveAll(facilityKey) {
+  const recommended = () => S.items.filter((i) => i.facilityKey === facilityKey && i.status === 'open' && ['change', 'keep'].includes(i.stance));
   if (ui.confirmAll !== facilityKey) {
     ui.confirmAll = facilityKey;
+    // Only the items on screen at this moment are approved. An item that
+    // appears because of one of these approvals waits for its own decision.
+    ui.confirmAllItems = recommended().map((i) => ({ key: i.key, fingerprint: i.fingerprint }));
     render();
     setTimeout(() => { if (ui.confirmAll === facilityKey) { ui.confirmAll = null; render(); } }, 5000);
     return;
   }
   ui.confirmAll = null;
-  // Each recommended item is still saved as its own decision.
-  for (;;) {
-    const next = S.items.find((i) => i.facilityKey === facilityKey && i.status === 'open' && ['change', 'keep'].includes(i.stance) && !ui.errors.has(i.key));
-    if (!next) break;
-    if (!(await decide(next.key, 'approve'))) break;
+  const name = S.items.find((i) => i.facilityKey === facilityKey)?.facilityName ?? 'this facility';
+  let done = 0;
+  // Each one is still saved as its own decision.
+  for (const { key, fingerprint } of ui.confirmAllItems ?? []) {
+    const item = S.items.find((i) => i.key === key);
+    if (!item || item.status !== 'open' || item.fingerprint !== fingerprint) continue;
+    if (!(await decide(key, 'approve'))) break;
+    done += 1;
   }
+  if (done > 1) toast(`${done} decisions recorded for ${name}. Each one is listed separately in History.`);
 }
 
 document.addEventListener('click', (event) => {
@@ -549,6 +557,15 @@ document.addEventListener('keydown', (event) => {
 $('#drawerBackdrop').addEventListener('click', () => { ui.drawer = null; render(); });
 $('#runBtn').addEventListener('click', runCheck);
 for (const tab of document.querySelectorAll('.tabs button')) tab.addEventListener('click', () => { ui.tab = tab.dataset.tab; render(); });
+
+// A scheduled check may have run while this page sat open. Pick up its result
+// when the window is looked at again, unless a check or a decision is in flight.
+async function refresh() {
+  if (ui.running || ui.busy.size) return;
+  try { S = await api('/api/state'); render(); } catch { /* the next action reports the problem */ }
+}
+window.addEventListener('focus', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 S = await api('/api/state');
 render();

@@ -387,9 +387,22 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (r.strength === 'candidate') note(a.account_id, { link: 'possible', role: 'possible match', listingId: listing.id, listingName: listing.name });
       if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name });
       const people = contactsOf(a.account_id);
-      const mention = operatorMention(a, siteContext);
+      // A sentence about the record's current parent is only context when that parent is another operator.
+      const mention = a.parent_id === operatorParentId ? null : operatorMention(a, siteContext);
       const careAgrees = listing.care.some((offering) => operator.careTypeMap[offering] === a.care_type);
       const anchor = primary ?? held[0] ?? null;
+      // "Harborview Shores of Erie" and "Bellhaven Shores of Erie" are the same
+      // name once each operator's own name is set aside. Shown as evidence for
+      // the reviewer; it does not link the record by itself.
+      const ownWords = distinctivePhrase(listing.name, operator.brandWords).split(' ').filter(Boolean);
+      const cityWords = normName(listing.city).split(' ');
+      const recordWords = normName(a.name).split(' ');
+      const parentWords = normName(parentLabel(a)).split(' ');
+      const sameBareName = ownWords.some((w) => !cityWords.includes(w))
+        && ownWords.every((w) => recordWords.includes(w))
+        && recordWords.filter((w) => !ownWords.includes(w)).every((w) => parentWords.includes(w));
+      const onlyOperatorRecordHere = a.parent_id === operatorParentId && !anchor
+        && rows.filter((x) => x.sig.address && x.a.parent_id === operatorParentId).length === 1;
       add({
         ...facility, accountId: a.account_id, accountName: a.name, basis: null,
         key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: 'none',
@@ -400,18 +413,22 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
             ? { tone: 'differ', text: `Street address differs: the CRM has ${a.billing_street}, the website has ${listing.street}. Same city and ZIP.` }
             : { tone: 'agree', text: 'Street address matches the website.' },
           { tone: careAgrees ? 'agree' : 'differ', text: `Care type ${careAgrees ? 'agrees' : 'differs'}: CRM "${a.care_type || 'none'}", website "${listing.care.join('; ')}".` },
-          { tone: 'differ', text: `Name differs: CRM "${a.name}", website "${listing.name}".` },
+          sameBareName
+            ? { tone: 'agree', text: `Apart from the operator's name, the two names are the same: CRM "${a.name}", website "${listing.name}".` }
+            : { tone: 'differ', text: `Name differs: CRM "${a.name}", website "${listing.name}".` },
           { tone: 'differ', text: `Phone differs: CRM ${a.phone || 'none'}, website ${listing.phone || 'not published'}.` },
           people.length
             ? { tone: 'differ', text: `Its contacts do not include the published administrator: ${people.map(contactLabel).join('; ')}.` }
             : { tone: 'unknown', text: 'It has no contacts, so the administrator cannot be compared.' },
-          { tone: 'info', text: `Filed under ${parentLabel(a)}. The parent is not used as evidence because it is what is under review.` },
+          onlyOperatorRecordHere
+            ? { tone: 'info', text: `Already filed under ${parentLabel(a)}, and it is the only record under that parent at this address. The parent alone does not link it, because the parent is what is under review.` }
+            : { tone: 'info', text: `Filed under ${parentLabel(a)}. The parent is not used as evidence because it is what is under review.` },
           ...(mention ? [{ tone: 'info', text: `Website context (${mention.page}): "${mention.sentence}" This is about the operator, not about this record.` }] : []),
           ...(anchor ? [{ tone: 'info', text: `The listing is already linked to ${anchor.a.name}. If this is the same facility, it is a duplicate of that record.` }] : []),
         ],
         effect: `No CRM change either way. Approve records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own decision' : 'its corrections are then proposed, each as its own decision'}. Reject records that it is a different facility and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
         action: { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
-        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort()],
+        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName],
       });
     }
 

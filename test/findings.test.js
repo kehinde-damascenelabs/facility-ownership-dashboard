@@ -160,3 +160,31 @@ test('same inputs give the same fingerprints; a material change gives a new one'
   const billing = get(run((d) => { d.accounts.find((x) => x.account_id === 'A-LIMA').lifetime_revenue = 41000; }), 'parent|A-LIMA').fingerprint;
   assert.equal(billing, get(run(), 'parent|A-LIMA').fingerprint);
 });
+
+test('a same-address record whose name differs only by the operator name says so, and is still only a possible match', () => {
+  const ev = run((d) => {
+    d.listings.push({ id: 'bellhaven-shores-of-erie', name: 'Bellhaven Shores of Erie', street: '15 W Pond Rd', city: 'Erie', state: 'PA', zip: '16001', care: ['Assisted Living'], administrator: 'Eve Same', phone: '(555) 010-0015' });
+    d.accounts.push({ ...d.accounts.find((x) => x.account_id === 'A-MAPLE'), account_id: 'A-ERIE', name: 'Bellhaven Shores of Erie', billing_street: '15 W Pond Rd', billing_city: 'Erie', billing_state: 'PA', billing_zip: '16001', phone: '(555) 010-0015' });
+    d.accounts.push({ ...d.accounts.find((x) => x.account_id === 'A-PC-OLD'), account_id: 'A-ERIE-OLD', name: 'Harborview Shores of Erie', billing_street: '15 West Pond Road', billing_city: 'Erie', billing_state: 'PA', billing_zip: '16001' });
+  });
+  const erie = get(ev, 'possible_match|bellhaven-shores-of-erie|A-ERIE-OLD');
+  assert.equal(erie.stance, 'none', 'shown as evidence; the reviewer still decides');
+  assert.ok(erie.evidence.some((e) => e.tone === 'agree' && /Apart from the operator's name, the two names are the same/.test(e.text)));
+  assert.ok(!ev.items.some((i) => i.key === 'duplicate|A-ERIE-OLD'), 'nothing is proposed for the CRM before the reviewer confirms');
+
+  // Port Clinton shares only the city with the listing's name, which adds nothing to the address.
+  const portClinton = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
+  assert.ok(portClinton.evidence.some((e) => e.tone === 'differ' && /^Name differs/.test(e.text)));
+});
+
+test('a same-address record already under the operator is described as such, without being linked by its parent', () => {
+  const ev = run((d) => {
+    d.listings.push({ id: 'bellhaven-willow-creek', name: 'Bellhaven Willow Creek', street: '8 Alder Creek Ln', city: 'Portage', state: 'MI', zip: '49001', care: ['Memory Support'], administrator: 'Wes New', phone: '(555) 010-0016' });
+    d.accounts.push({ ...d.accounts.find((x) => x.account_id === 'A-MAPLE'), account_id: 'A-SUNNY', name: 'Sunny Acres Retirement Home', billing_street: '8 Alder Creek Lane', billing_city: 'Portage', billing_state: 'MI', billing_zip: '49001', care_type: 'Memory Care', phone: '(555) 030-0016' });
+  });
+  const item = get(ev, 'possible_match|bellhaven-willow-creek|A-SUNNY');
+  assert.equal(item.stance, 'none');
+  assert.ok(item.evidence.some((e) => /only record under that parent at this address/.test(e.text)));
+  assert.equal(ev.accounts.find((x) => x.account_id === 'A-SUNNY').link, 'possible');
+  assert.ok(!ev.items.some((i) => i.key === 'create_account|bellhaven-willow-creek'), 'no new account while the question is open');
+});
