@@ -95,34 +95,52 @@ describe('same address, record needs a correction', () => {
 
 describe('duplicate group', () => {
   const owned = account({ account_id: 'acc-dup-20001' });
-  const stray = account({ account_id: 'acc-dup-20002', name: 'Fernhollow Manor', ...elsewhere, lifetime_revenue: 900 });
+  // Shares only the address: different name, different phone.
+  const stray = account({ account_id: 'acc-dup-20002', name: 'Fernhollow Manor', phone: '(555) 099-2000', ...elsewhere, lifetime_revenue: 900 });
+  // Meets the link standard on its own: same name and address.
+  const twin = overrides => account({ account_id: 'acc-dup-20003', phone: '(555) 099-3000', ...elsewhere, ...overrides });
+  const contacts = [{ account_id: 'acc-dup-20001', title: 'Administrator', name: 'Pat Example', is_active: true }];
 
-  test('suggests the record under the operator and retires the others', () => {
-    const result = run({ accounts: [stray, owned] });
+  test('a record sharing only the address is review-only: no survivor, nothing made Inactive', () => {
+    const result = run({ accounts: [stray, owned], contacts });
     const p = only(result);
     assert.equal(p.type, 'dup');
+    assert.equal(p.reviewOnly, true);
+    assert.equal(p.strength, 'review');
+    assert.equal(p.choices, null);
+    assert.deepEqual(p.effects.default.ops, []);
+    assert.equal(p.compare[owned.account_id].link, 'linked');
+    assert.equal(p.compare[stray.account_id].link, 'candidate');
+    const phone = p.compare[stray.account_id].fields.find(f => f.key === 'phone');
+    assert.equal(phone.status, 'differ');
+    assert.equal(result.communities[0].status, 'duplicate');
+    assert.deepEqual(result.accounts.map(a => [a.account_id, a.match]).sort(), [['acc-dup-20001', 'yes'], ['acc-dup-20002', 'possible']]);
+  });
+
+  test('two records that each meet the standard are a duplicate, suggesting the better supported one', () => {
+    const p = only(run({ accounts: [twin(), owned], contacts }));
+    assert.equal(p.reviewOnly, false);
     assert.equal(p.choices.defaultKey, owned.account_id);
-    assert.deepEqual(writesTo(p.effects[owned.account_id], stray.account_id).map(o => o.fields),
+    assert.deepEqual(writesTo(p.effects[owned.account_id], 'acc-dup-20003').map(o => o.fields),
       [{ duplicate_of_account: owned.account_id, status: 'Inactive' }]);
     assert.deepEqual(writesTo(p.effects[owned.account_id], owned.account_id), []);
-    assert.equal(result.communities[0].status, 'duplicate');
   });
 
   test('warns when a retired record has billing history', () => {
-    const effect = only(run({ accounts: [owned, stray] })).effects[owned.account_id];
+    const effect = only(run({ accounts: [owned, twin({ lifetime_revenue: 900 })], contacts })).effects[owned.account_id];
     assert.match(effect.warning, /revenue \$900/);
   });
 
-  test('suggests nothing when no record is under the operator', () => {
-    const p = only(run({ accounts: [account({ account_id: 'acc-dup-30001', ...elsewhere }), stray] }));
+  test('suggests nothing when the records are equally supported', () => {
+    const p = only(run({ accounts: [account({ account_id: 'acc-dup-30001', ...elsewhere }), account({ account_id: 'acc-dup-30002', ...elsewhere })] }));
     assert.equal(p.choices.defaultKey, null);
     assert.equal(p.choices.options.length, 2);
   });
 
   test('a preserved survivor makes the losers point at the new account', () => {
     const billed = account({ account_id: 'acc-dup-40001', ...elsewhere, lifetime_revenue: 50, outstanding_ar: 50 });
-    const effect = only(run({ accounts: [billed, stray] })).effects[billed.account_id];
-    assert.equal(writesTo(effect, stray.account_id)[0].fields.duplicate_of_account, '<new>');
+    const effect = only(run({ accounts: [billed, twin()] })).effects[billed.account_id];
+    assert.equal(writesTo(effect, 'acc-dup-20003')[0].fields.duplicate_of_account, '<new>');
     assert.deepEqual(writesTo(effect, billed.account_id).map(o => o.fields), [{ chow_current_account: '<new>' }]);
   });
 
@@ -141,14 +159,14 @@ describe('duplicate group', () => {
 describe('name-only matches', () => {
   const moved = overrides => account({ billing_street: 'PO Box 77', phone: '', ...overrides });
 
-  test('unconfirmed: the reviewer chooses, with no default', () => {
+  test('unconfirmed: review-only, with nothing proposed', () => {
     const result = run({ accounts: [moved()] });
     const p = only(result);
     assert.equal(p.type, 'multi');
-    assert.equal(p.choices.defaultKey, null);
-    assert.deepEqual(p.choices.options.map(o => o.key), ['acc-fern-10001', 'none']);
-    assert.equal(p.effects['acc-fern-10001'].ops[0].fields.billing_street, '100 Maple Street');
-    assert.deepEqual(p.effects.none.ops.map(o => o.method), ['POST']);
+    assert.equal(p.reviewOnly, true);
+    assert.equal(p.choices, null);
+    assert.deepEqual(p.effects.default.ops, []);
+    assert.equal(result.communities[0].status, 'review');
     assert.equal(result.accounts[0].match, 'possible');
   });
 
@@ -222,18 +240,20 @@ describe('missing and unlisted facilities', () => {
   });
 
   test('identical name in another city of the same state is not a match', () => {
-    const p = only(run({ accounts: [account({ billing_city: 'Elm Ridge', billing_street: '3 Oak Road', billing_zip: '40500', ...elsewhere })] }));
+    const p = only(run({ accounts: [account({ billing_city: 'Elm Ridge', billing_street: '3 Oak Road', billing_zip: '40500', phone: '', ...elsewhere })] }));
     assert.equal(p.type, 'create');
   });
 
   test('under the operator but not on the website: note only, parent and status unchanged', () => {
-    const extra = account({ account_id: 'acc-gone-60001', name: 'Bellhaven of Elm Ridge', billing_city: 'Elm Ridge', billing_street: '3 Oak Road' });
+    const extra = gone();
     const p = only(run({ accounts: [account(), extra] }));
     assert.equal(p.type, 'offsite');
     assert.deepEqual(p.effects.default.ops.map(o => [o.account, o.fields, o.appendNote]), [[extra.account_id, {}, NOT_LISTED_NOTE]]);
   });
 
-  const gone = overrides => account({ account_id: 'acc-gone-60001', name: 'Bellhaven of Elm Ridge', billing_city: 'Elm Ridge', billing_street: '3 Oak Road', ...overrides });
+  function gone(overrides) {
+    return account({ account_id: 'acc-gone-60001', name: 'Bellhaven of Elm Ridge', billing_city: 'Elm Ridge', billing_street: '3 Oak Road', phone: '(555) 099-9999', ...overrides });
+  }
 
   test('the verify-ownership note never replaces an existing note', () => {
     const [op] = only(run({ accounts: [account(), gone({ note: 'Prior note.' })] })).effects.default.ops;
@@ -292,5 +312,44 @@ describe('input checks and determinism', () => {
   test('the same input gives the same proposals and fingerprints', () => {
     const input = () => ({ accounts: [account({ ...elsewhere })] });
     assert.deepEqual(run(input()).proposals, run(input()).proposals);
+  });
+});
+
+describe('the link standard', () => {
+  const contacts = [{ account_id: 'acc-fern-10001', title: 'Administrator', name: 'Someone Else', is_active: true }];
+
+  test('a name and address match links despite a different phone and administrator, which are left alone', () => {
+    const result = run({ accounts: [account({ ...elsewhere, phone: '(555) 099-0001', lifetime_revenue: 500 })], contacts });
+    const p = only(result);
+    assert.equal(p.type, 'parent');
+    assert.equal(p.reviewOnly, false);
+    assert.equal(result.accounts[0].match, 'yes');
+    assert.deepEqual(p.effects.default.ops.map(o => [o.method, o.fields]), [['PATCH', { parent_id: OPERATOR_ID }]]);
+    assert.equal(p.effects.default.check.preserve, false);
+    assert.deepEqual(p.separate.map(t => t.split(' differs')[0]), ['Phone', 'Administrator']);
+    assert.ok(p.separate[0].includes('Not changed'));
+  });
+
+  test('an address alone never justifies a rename', () => {
+    const result = run({ accounts: [account({ name: 'Sunny Test Home', phone: '' })] });
+    const p = only(result);
+    assert.equal(p.reviewOnly, true);
+    assert.deepEqual(p.effects.default.ops, []);
+    assert.equal(result.accounts[0].match, 'possible');
+    assert.equal(result.communities[0].status, 'review');
+  });
+
+  test('a matching name and phone in another city is only a candidate', () => {
+    const p = only(run({ accounts: [account({ billing_city: 'Elm Ridge', billing_street: '3 Oak Road', billing_zip: '40500' })] }));
+    assert.equal(p.reviewOnly, true);
+    assert.equal(p.compare['acc-fern-10001'].link, 'candidate');
+  });
+
+  test('a change in the evidence gives a new fingerprint even when the write is the same', () => {
+    const before = only(run({ accounts: [account({ ...elsewhere })] }));
+    const after = only(run({ accounts: [account({ ...elsewhere, phone: '(555) 099-0002' })] }));
+    assert.deepEqual(after.effects.default.ops.map(o => o.fields), before.effects.default.ops.map(o => o.fields));
+    assert.notEqual(after.fingerprint, before.fingerprint);
+    assert.equal(after.identity, before.identity);
   });
 });

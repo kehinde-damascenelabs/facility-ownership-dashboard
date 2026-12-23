@@ -99,3 +99,4 @@ button.chip { border-radius:999px; background:var(--soft); border-color:#b9d2d0;
 .pop-body { max-height:260px; overflow:auto; margin:8px 0; }
 .pop-body label { display:flex; gap:8px; align-items:center; padding:3px 0; }
 .pop-body input[type=search] { width:100%; }
+.tag.none { color:var(--muted); }

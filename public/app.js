@@ -9,11 +9,12 @@ const TYPES = {
   parent: ['Wrong parent', 'bad'], noparent: ['Missing parent', 'warn'], name: ['Stale name', 'warn'], address: ['Address conflict', 'warn'],
   create: ['Missing CRM record', 'bad'], dup: ['Possible duplicate', 'multi'], multi: ['Needs a match decision', 'multi'], offsite: ['Not on website', 'warn'],
 };
-const STRENGTH = { strong: ['Strong match', 'ok'], review: ['Needs judgment', 'warn'], none: ['No counterpart', 'bad'] };
+const STRENGTH = { strong: ['Strong match', 'ok'], review: ['Needs review', 'warn'], none: ['No counterpart', 'bad'] };
 const MATCH = { yes: ['Linked to website listing', 'ok'], possible: ['Possible candidate', 'multi'], no: ['Not linked', ''] };
 const CSTAT = {
-  matched: ['Matched, no change', 'ok'], change: ['Matched, needs change', 'warn'], missing: ['Missing from CRM', 'bad'],
-  ambiguous: ['Ambiguous', 'multi'], duplicate: ['Possible duplicate', 'multi'], approved: ['Change approved, not sent', ''], rejected: ['Change rejected', ''],
+  matched: ['Linked, no change', 'ok'], change: ['Linked, needs change', 'warn'], duplicate: ['Linked, possible duplicate', 'multi'],
+  review: ['Not linked, needs review', 'multi'], missing: ['Missing from CRM', 'bad'],
+  approved: ['Change approved, not sent', ''], rejected: ['Finding dismissed or rejected', ''], unresolved: ['Recorded unresolved', 'warn'],
 };
 
 let data = null; // latest server state
@@ -65,7 +66,9 @@ const LAST_COLUMN = {
   pending: { key: 'evidence', label: 'Evidence', kind: 'values', get: p => STRENGTH[p.strength][0] },
   approved: { key: 'write', label: 'CRM write', kind: 'values', get: p => (p.outdated ? 'Out of date' : 'Not sent to CRM') },
   rejected: { key: 'reason', label: 'Your reason', kind: 'text', get: p => p.note || 'None given' },
+  unresolved: { key: 'reason', label: 'Why unresolved', kind: 'text', get: p => p.note },
 };
+const VIEWS = ['pending', 'approved', 'rejected', 'unresolved'];
 const queueColumns = () => [
   { key: 'facility', label: 'Facility', kind: 'text', get: p => p.title },
   { key: 'finding', label: 'Finding', kind: 'values', get: p => TYPES[p.type][0] },
@@ -80,14 +83,14 @@ function queue() {
   const columns = queueColumns();
   const all = byStatus(ui.view);
   const rows = Tables.apply('queue', all, columns, p => `${p.title} ${p.why} ${p.change}`);
-  let h = `<div class="toolbar"><div class="seg">${['pending', 'approved', 'rejected'].map(v => `<button data-view="${v}" aria-pressed="${ui.view === v}">${v[0].toUpperCase() + v.slice(1)} (${byStatus(v).length})</button>`).join('')}</div>
+  let h = `<div class="toolbar"><div class="seg">${VIEWS.map(v => `<button data-view="${v}" aria-pressed="${ui.view === v}">${v[0].toUpperCase() + v.slice(1)} (${byStatus(v).length})</button>`).join('')}</div>
     ${searchBox('queue', 'Search facility or reason')}</div>${Tables.bar('queue', columns, rows.length, all.length)}`;
-  if (!all.length) return h + `<div class="empty"><h2>${ui.view === 'pending' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2><div class="sub">${ui.view === 'pending' ? 'The last run found no new differences. Decisions you already made are not proposed again.' : ''}</div></div>`;
+  if (!all.length) return h + `<div class="empty"><h2>${ui.view === 'pending' ? 'Nothing waiting for review' : 'Nothing here yet'}</h2><div class="sub">${ui.view === 'pending' ? 'The last run found no new differences. Decisions you already made are not asked again while the evidence and change stay the same.' : ''}</div></div>`;
   h += `<div class="scroll"><table>${Tables.head('queue', columns)}<tbody>`;
   h += rows.map(p => {
     const chosen = chosenLabel(p);
     const end = ui.view === 'approved' ? `${pill(['Not sent to CRM', ''])}<div class="sub">${p.outdated ? 'Out of date: the data has changed since you approved' : 'Saved on this computer only'}</div>`
-      : ui.view === 'rejected' ? `${esc(p.note || 'None given')}<div class="sub">Returns only if the proposed change differs</div>`
+      : ui.view === 'rejected' || ui.view === 'unresolved' ? `${esc(p.note || 'None given')}<div class="sub">Returns only if the evidence or change differs</div>`
         : pill(STRENGTH[p.strength]);
     return `<tr class="click" data-open="${p.fingerprint}"><td><strong>${esc(p.title)}</strong>${p.reopened && p.status === 'pending' ? '<div><span class="pill multi">Changed since your last decision</span></div>' : ''}</td>
       <td>${pill(TYPES[p.type])}</td><td>${esc(ui.view === 'pending' ? p.why : when(p.decidedAt))}</td>
@@ -98,81 +101,81 @@ function queue() {
 }
 
 /* ---------- comparison ---------- */
-const NORMAL = [[/\bstreet\b/g, 'st'], [/\bavenue\b/g, 'ave'], [/\broad\b/g, 'rd'], [/\bdrive\b/g, 'dr'], [/\bboulevard\b/g, 'blvd'], [/\blane\b/g, 'ln'],
-  [/\bcourt\b/g, 'ct'], [/\bparkway\b/g, 'pkwy'], [/\bpk\b/g, 'pike'], [/\bnorth\b/g, 'n'], [/\bsouth\b/g, 's'], [/\beast\b/g, 'e'], [/\bwest\b/g, 'w'],
-  [/\bnorthwest\b/g, 'nw'], [/\bnortheast\b/g, 'ne'], [/&/g, 'and'], [/\brehabilitation\b/g, 'rehab'], [/\bcentre\b/g, 'center'], [/\bhealth care\b/g, 'healthcare'],
-  [/\b(of|at|the)\b/g, ' '], [/[.,-]/g, ' ']];
-// Only labels cells; the server's rules decide what matches.
-const loose = v => NORMAL.reduce((s, [from, to]) => s.replace(from, to), String(v).toLowerCase()).replace(/\s+/g, ' ').trim();
-const CARE_WORDS = { 'Memory Support': 'Memory Care', 'Short-Term Rehabilitation & Nursing': 'Skilled Nursing' };
+// The server decides what agrees; this only lays it out. Website column on the right, CRM on the left.
+const FIELD_ROWS = [['name', 'Name'], ['street', 'Street'], ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'], ['phone', 'Phone'],
+  ['administrator', 'Administrator'], ['care', 'Care'], ['parent', 'Parent']];
+const CRM_ONLY = [['Status', a => a.status], ['Lifetime revenue', a => money(a.lifetime_revenue)], ['Outstanding AR', a => money(a.outstanding_ar)], ['Record ID', a => a.account_id]];
+const TAG = { agree: ['Agrees', 'same'], differ: ['Differs', ''], none: ['No evidence', 'none'] };
+const LINK = { linked: ['Linked to this listing', 'ok'], candidate: ['Possible candidate, not linked', 'multi'] };
+const webValue = (l, key) => ({ care: l.care.join(', '), parent: 'Bellhaven Senior Living (lists it)' })[key] ?? l[key] ?? '';
 
-const FIELDS = [
-  ['Name', a => a.name, l => l.name],
-  ['Street', a => a.billing_street, l => l.street],
-  ['City', a => a.billing_city, l => l.city],
-  ['State', a => a.billing_state, l => l.state],
-  ['ZIP', a => a.billing_zip, l => l.zip],
-  ['Care', a => a.care_type || 'Blank', l => l.care.join(', ')],
-  ['Phone', a => a.phone, l => l.phone],
-  ['Parent', a => parentName(a), () => 'Bellhaven Senior Living (listed on its site)'],
-  ['Status', a => a.status],
-  ['Lifetime revenue', a => money(a.lifetime_revenue)],
-  ['Outstanding AR', a => money(a.outstanding_ar)],
-  ['Record ID', a => a.account_id],
-];
-
-function compareTable(ids, slug, { survivor, locked, fingerprint } = {}) {
+/** `records` is [{ account, info: { link, because, fields } }]. */
+function compareTable(records, slug, { survivor, locked, fingerprint } = {}) {
   const listing = slug && comm(slug);
-  const found = ids.map(acct).filter(Boolean);
-  const cols = found.length ? found : [null];
-  const solo = !listing && found.length === 1 && found[0];
-  const noListing = solo && solo.duplicate_of_account ? 'Marked as a duplicate. Compare the surviving record.'
-    : 'This record is not linked to a Bellhaven listing.' + (solo && isBellhaven(solo) ? '<br>This alone does not show a new owner.' : '');
+  const cols = records.length ? records : [null];
+  const solo = !listing && records.length === 1 && records[0].account;
+  const noListing = !solo ? '' : solo.duplicate_of_account ? 'Marked as a duplicate. Compare the surviving record.'
+    : 'This record is not linked to a Bellhaven listing.' + (isBellhaven(solo) ? '<br>This alone does not show a new owner.' : '');
+  const total = FIELD_ROWS.length + CRM_ONLY.length;
 
   let h = '<div class="scroll"><table class="cmp"><thead><tr><th>Field</th>';
-  h += cols.map(a => `<th class="side">CRM${a ? ` · ${esc(tail(a.account_id))}` : ''}${survivor !== undefined && a ? `<div><label class="f"><input type="radio" name="pick" data-pick="${fingerprint}" value="${a.account_id}" ${survivor === a.account_id ? 'checked' : ''} ${locked ? 'disabled' : ''}> Keep this record</label></div>` : ''}</th>`).join('');
-  h += '<th class="side web">Bellhaven website</th></tr></thead><tbody>';
+  h += cols.map(r => {
+    if (!r) return '<th class="side">CRM</th>';
+    const radio = survivor !== undefined && r.info.link === 'linked'
+      ? `<div><label class="f"><input type="radio" name="pick" data-pick="${fingerprint}" value="${r.account.account_id}" ${survivor === r.account.account_id ? 'checked' : ''} ${locked ? 'disabled' : ''}> Keep this record</label></div>` : '';
+    return `<th class="side">CRM · ${esc(tail(r.account.account_id))}<div>${r.info.link ? pill(LINK[r.info.link]) : ''}</div>${radio}</th>`;
+  }).join('');
+  h += '<th class="side web">Source listing</th></tr></thead><tbody>';
 
-  FIELDS.forEach(([label, crmValue, webValue], i) => {
+  const empty = (i, n) => !n && !i ? `<td rowspan="${total}" class="none">No CRM record.<br>See the search evidence.</td>` : '';
+  FIELD_ROWS.forEach(([key, label], i) => {
     h += `<tr><td>${label}</td>`;
-    cols.forEach((a, n) => {
-      if (!a) {
-        if (!n && !i) h += `<td rowspan="${FIELDS.length}" class="none">No CRM record.<br>See the search evidence.</td>`;
-        return;
-      }
-      const value = crmValue(a) ?? '';
-      let cls = '';
-      let tag = '';
-      if (listing && label === 'Parent') {
-        if (!isBellhaven(a)) { cls = 'diff'; tag = '<span class="tag">Different</span>'; }
-      } else if (listing && webValue) {
-        const web = webValue(listing);
-        const same = label === 'Care' ? listing.care.map(c => CARE_WORDS[c] ?? c).includes(value) : loose(value) === loose(web);
-        if (value === web) tag = '<span class="tag same">Same</span>';
-        else if (same) tag = '<span class="tag same">Same after normalizing</span>';
-        else { cls = 'diff'; tag = '<span class="tag">Different</span>'; }
-      }
-      h += `<td class="${cls}">${esc(value)}${tag}</td>`;
+    cols.forEach((r, n) => {
+      if (!r) { h += empty(i, n); return; }
+      const field = r.info.fields?.find(f => f.key === key);
+      const plain = { name: r.account.name, street: r.account.billing_street, city: r.account.billing_city, state: r.account.billing_state,
+        zip: r.account.billing_zip, phone: r.account.phone, care: r.account.care_type, parent: parentName(r.account) };
+      const value = (field ? field.crm : plain[key]) || 'Blank';
+      const [word, kind] = field && listing ? TAG[field.status] : ['', ''];
+      h += `<td class="${field && listing && field.status === 'differ' ? 'diff' : ''}">${esc(value)}${word ? `<span class="tag ${kind}">${word}${field.detail ? ` ${esc(field.detail)}` : ''}</span>` : ''}</td>`;
     });
-    if (!listing) {
-      if (!i) h += `<td rowspan="${FIELDS.length}" class="web none">${noListing}</td>`;
-    } else {
-      h += webValue ? `<td class="web">${esc(webValue(listing))}</td>` : '<td class="web none">Not on website</td>';
-    }
+    if (!listing) h += i ? '' : `<td rowspan="${total}" class="web none">${noListing}</td>`;
+    else h += `<td class="web">${esc(webValue(listing, key)) || '<span class="none">Not stated</span>'}</td>`;
     h += '</tr>';
+  });
+  CRM_ONLY.forEach(([label, get], i) => {
+    h += `<tr><td>${label}</td>${cols.map(r => r ? `<td>${esc(get(r.account))}</td>` : '').join('')}${listing ? '<td class="web none">Not on website</td>' : ''}</tr>`;
   });
   return h + '</tbody></table></div>';
 }
 
-const pickOf = p => p.status === 'pending' ? (ui.pick[p.fingerprint] ?? p.choices?.defaultKey ?? null) : (p.choice ?? ui.pick[p.fingerprint] ?? p.choices?.defaultKey ?? null);
-const effectOf = p => p.effects[p.choices ? pickOf(p) : 'default'];
+/** Why the tool linked each record, or why it is only a candidate. */
+function reasonsCard(records) {
+  if (!records.length) return '';
+  return `<div class="card spaced"><h3>Why these records are linked or considered</h3><ul class="ev">${records.map(r => `<li>${r.info.link === 'linked' ? '<i class="ok">✓</i>' : '<i class="warn">?</i>'}<span><strong>${esc(r.account.name)}</strong> ${esc(tail(r.account.account_id))}: ${esc(r.info.link === 'linked' ? 'Linked. ' : 'Candidate only. ')}${esc((r.info.because ?? []).join(' '))}</span></li>`).join('')}</ul></div>`;
+}
 
-function effectPanel(effect) {
-  if (!effect) return '<div class="sub">Pick an option above to see the effect.</div>';
+const pickOf = p => (p.status === 'pending' ? ui.pick[p.fingerprint] : p.choice) ?? p.choices?.defaultKey ?? null;
+const effectOf = p => p.effects[p.choices ? pickOf(p) : 'default'];
+// A record can leave the CRM snapshot after a decision, so missing ones are skipped.
+const recordsOf = p => p.accountIds.map(id => ({ account: acct(id), info: p.compare[id] ?? {} })).filter(r => r.account)
+  .sort((a, b) => (b.info.link === 'linked') - (a.info.link === 'linked'));
+
+function effectPanel(p, effect) {
+  if (p.reviewOnly) return `<p><strong>No change is proposed.</strong> The evidence does not support one.</p><div class="sub">What would settle it: ${esc(effect.keeps)}</div>`;
+  if (!effect) return '<div class="sub">Choose the surviving record above to see the exact change.</div>';
   const c = effect.check;
-  const check = c ? `<div class="check"><strong>Billing check on ${esc(tail(c.account))}</strong><br>Lifetime revenue above $0: <b>${c.lifetimeRevenue > 0 ? 'Yes' : 'No'}</b> (${money(c.lifetimeRevenue)})<br>Outstanding AR above $0: <b>${c.outstandingAr > 0 ? 'Yes' : 'No'}</b> (${money(c.outstandingAr)})<br>${c.preserve ? 'Both are true: <strong>preserve the old record</strong>.' : 'Not both true: <strong>update the record directly</strong>.'}</div>` : '';
+  const check = c ? `<div class="check"><strong>Billing check on ${esc(tail(c.account))}</strong><br>Lifetime revenue above $0: <b>${c.lifetimeRevenue > 0 ? 'Yes' : 'No'}</b> (${money(c.lifetimeRevenue)})<br>Outstanding AR above $0: <b>${c.outstandingAr > 0 ? 'Yes' : 'No'}</b> (${money(c.outstandingAr)})<br>${c.preserve ? 'Both are true: <strong>preserve the old record</strong>.' : 'Not both true: <strong>update the existing record directly</strong>.'}</div>` : '';
   const warning = effect.warning ? `<div class="check">${pill(['Warning', 'bad'])} ${esc(effect.warning)}</div>` : '';
   return `${check}${warning}<ol class="ops">${effect.ops.map(o => `<li>${esc(o.text)}</li>`).join('')}</ol><div class="sub">${esc(effect.keeps)}</div>`;
+}
+
+const DECISION = { approved: ['Approved', 'ok'], rejected: ['Rejected', 'bad'], unresolved: ['Unresolved', 'warn'], withdrawn: ['Moved back to pending', ''] };
+
+function historyCard(p) {
+  const entries = (p.history ?? []).filter((h, i) => !(i === 0 && h.sameProposal && h.decision === p.status));
+  if (!entries.length) return '';
+  return `<div class="card spaced"><h3>Earlier decisions</h3><ul class="ev">${entries.map(h => `<li>${pill(DECISION[h.decision] ?? [h.decision, ''])}<span>${esc(when(h.decidedAt))}: ${esc(h.change)}${h.note ? `. Reason: ${esc(h.note)}` : ''}${h.sameProposal ? '' : ' <span class="sub">(on earlier evidence or a different change)</span>'}</span></li>`).join('')}</ul></div>`;
 }
 
 function detail() {
@@ -180,55 +183,60 @@ function detail() {
   if (!p) { ui.detail = null; return queue(); }
   const pick = pickOf(p);
   const locked = p.status !== 'pending';
-  let ids = p.accountIds;
-  let chooser = '';
-  if (p.type === 'multi') {
-    if (pick) ids = pick === 'none' ? [] : [pick];
-    chooser = `<p><strong>${esc(p.choices.label)}</strong></p><div class="cands" role="radiogroup">${p.choices.options.map(o => `<label class="${pick === o.key ? 'on' : ''}"><input type="radio" name="pick" data-pick="${p.fingerprint}" value="${esc(o.key)}" ${pick === o.key ? 'checked' : ''} ${locked ? 'disabled' : ''}> <strong>${esc(o.label)}</strong><div class="sub">${esc(o.detail)}</div></label>`).join('')}</div>`;
-  }
   const effect = effectOf(p);
+  const records = recordsOf(p);
   const icon = { ok: '<i class="ok">✓</i>', warn: '<i class="warn">!</i>', bad: '<i class="bad">✕</i>' };
   const list = byStatus(p.status);
   const i = list.findIndex(x => x.fingerprint === p.fingerprint);
+  const dismiss = `<button class="danger" data-act="reject">${p.reviewOnly || p.type === 'offsite' ? 'Dismiss' : 'Reject'}</button>`;
   const actions = p.status === 'pending'
-    ? `<button class="primary" data-act="approve" ${effect ? '' : 'disabled'}>${p.type === 'offsite' ? 'Approve note' : 'Approve'}</button><button class="danger" data-act="reject">${p.type === 'offsite' ? 'Dismiss' : 'Reject'}</button><span class="sub">Saved on this computer. Nothing is written to the CRM in this phase.</span>`
-    : `${pill(p.status === 'approved' ? ['Approved', 'ok'] : ['Rejected', 'bad'])} <span class="sub">${esc(when(p.decidedAt))} · ${p.status === 'approved' ? 'Not sent to CRM' : esc(p.note || 'No reason given')}</span> <button data-act="undo">Move back to pending</button>`;
+    ? `${p.reviewOnly ? '<button class="primary" data-act="unresolved">Record as unresolved</button>' : `<button class="primary" data-act="approve" ${effect ? '' : 'disabled'}>${p.type === 'offsite' ? 'Approve note' : 'Approve'}</button>`}${dismiss}<span class="sub">Saved on this computer. Nothing is written to the CRM in this phase.</span>`
+    : `${pill(DECISION[p.status])} <span class="sub">${esc(when(p.decidedAt))} · ${p.status === 'approved' ? 'Not sent to CRM' : esc(p.note || 'No reason given')}</span> <button data-act="undo">Move back to pending</button>`;
 
   return `<div class="toolbar"><button data-act="back">← Back</button><span class="push"></span>
       <button data-open="${list[i - 1]?.fingerprint ?? ''}" ${i > 0 ? '' : 'disabled'}>Previous</button><span class="sub">${i + 1} of ${list.length}</span><button data-open="${list[i + 1]?.fingerprint ?? ''}" ${i < list.length - 1 ? '' : 'disabled'}>Next</button></div>
     <h2>${esc(p.title)} ${pill(TYPES[p.type])} ${pill(STRENGTH[p.strength])}</h2><p>${esc(p.why)}${p.reopened ? ' <span class="pill multi">Changed since your last decision</span>' : ''}</p>
-    ${chooser}${compareTable(ids, p.listing, p.type === 'dup' ? { survivor: pick, locked, fingerprint: p.fingerprint } : {})}
-    <div class="grid2"><div class="card"><h3>Matching evidence</h3><ul class="ev">${p.evidence.map(([k, t]) => `<li>${icon[k]}<span>${esc(t)}</span></li>`).join('')}</ul></div>
-    <div class="card"><h3>If you approve</h3>${effectPanel(effect)}</div></div>
+    ${compareTable(records, p.listing, p.type === 'dup' && !p.reviewOnly ? { survivor: pick, locked, fingerprint: p.fingerprint } : {})}
+    <div class="grid2"><div class="card"><h3>Evidence</h3><ul class="ev">${p.evidence.map(([k, t]) => `<li>${icon[k]}<span>${esc(t)}</span></li>`).join('')}</ul></div>
+    <div class="card"><h3>${p.reviewOnly ? 'Correction' : 'Exact correction proposed'}</h3>${effectPanel(p, effect)}</div></div>
+    ${p.separate.length ? `<div class="card spaced"><h3>Separate differences, not changed</h3><ul class="ev">${p.separate.map(t => `<li><i class="warn">!</i><span>${esc(t)}</span></li>`).join('')}</ul></div>` : ''}
+    ${reasonsCard(records)}${historyCard(p)}
     ${p.outdated && locked ? '<div class="banner bad spaced">Out of date: the website or CRM has changed since this decision, so the comparison above may not match it.</div>' : ''}
     <div class="actions sticky">${actions}</div>`;
 }
 
-/* Compare view reached from a data tab. */
+/* Compare view reached from a data tab: every linked or candidate record for the listing, side by side. */
 function compareView() {
   const { kind, id } = ui.compare;
   const slug = kind === 'crm' ? acct(id)?.listing ?? null : id;
-  let ids = slug ? accounts().filter(a => a.listing === slug).map(a => a.account_id) : [id];
+  const found = slug ? accounts().filter(a => a.listing === slug) : [acct(id)].filter(Boolean);
+  const rank = a => (a.account_id === id ? 0 : a.match === 'yes' ? 1 : 2);
+  const records = found.sort((a, b) => rank(a) - rank(b)).map(a => ({ account: a, info: { link: { yes: 'linked', possible: 'candidate' }[a.match], because: a.because, fields: a.fields?.length ? a.fields : null } }));
   const dupOf = kind === 'crm' && acct(id)?.duplicate_of_account;
-  const pending = byStatus('pending').find(p => kind === 'crm' ? p.accountIds.includes(id) : p.listing === id);
-  let chooser = '';
-  if (ids.length > 1) {
-    const chosen = ui.pick['cmp' + id] ?? (kind === 'crm' ? id : ids[0]);
-    chooser = `<div class="cands">${ids.map(x => { const a = acct(x); return `<label class="${chosen === x ? 'on' : ''}"><input type="radio" name="cmp" data-pick="cmp${esc(id)}" value="${x}" ${chosen === x ? 'checked' : ''}> <strong>${esc(a.name)}</strong><div class="sub">${esc(tail(x))} · ${esc(a.billing_street)} · ${esc(parentName(a))}</div></label>`; }).join('')}</div>`;
-    ids = [chosen];
-  }
-  const searched = !ids.length && data.proposals.find(p => p.type === 'create' && p.listing === slug);
-  return `<div class="toolbar"><button data-act="back">← Back</button>${pending ? `<button class="primary push" data-open="${pending.fingerprint}">Open pending proposal</button>` : ''}</div>
-    <h2>Compare</h2><p class="sub">${chooser ? 'More than one CRM record is plausible. Pick one to compare.' : ids.length ? '' : 'No CRM record matches this community.'}</p>${chooser}
-    ${dupOf ? `<p><button data-compare="crm:${esc(dupOf)}">Compare surviving record ${esc(tail(dupOf))}</button></p>` : ''}${compareTable(ids, slug)}
-    ${searched ? `<div class="card spaced"><h3>Search evidence</h3><ul class="ev">${searched.evidence.map(([, t]) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}`;
+  const open = slug ? byStatus('pending').filter(p => p.listing === slug) : byStatus('pending').filter(p => p.accountIds.includes(id));
+  const linked = records.filter(r => r.info.link === 'linked').length;
+  const summary = !records.length ? 'No CRM record matches this listing.'
+    : !slug ? 'No source listing is linked to this record.'
+      : records.length > 1 ? `${records.length} CRM records to compare: ${linked} linked, ${records.length - linked} possible.`
+        : linked ? 'One CRM record is linked to this listing.' : 'One possible record. It is not linked.';
+  const searched = !records.length && data.proposals.find(p => p.type === 'create' && p.listing === slug);
+  const correction = open.length
+    ? `<ul class="ev">${open.map(p => `<li><i class="warn">!</i><span>${esc(p.change)} <button class="link" data-open="${p.fingerprint}">Open proposal</button></span></li>`).join('')}</ul>`
+    : '<div class="sub">No correction is waiting for review.</div>';
+  return `<div class="toolbar"><button data-act="back">← Back</button></div>
+    <h2>Compare</h2><p class="sub">${summary}</p>
+    ${dupOf ? `<p><button data-compare="crm:${esc(dupOf)}">Compare surviving record ${esc(tail(dupOf))}</button></p>` : ''}${compareTable(records, slug)}
+    ${slug ? reasonsCard(records) : ''}
+    ${searched ? `<div class="card spaced"><h3>Search evidence</h3><ul class="ev">${searched.evidence.map(([, t]) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+    <div class="card spaced"><h3>Correction</h3>${correction}</div>`;
 }
 
 /* ---------- data tabs ---------- */
 const comStatus = c => {
   const mine = data.proposals.filter(p => p.listing === c.slug && !p.outdated);
-  if (c.status === 'matched' || !mine.length || mine.some(p => p.status === 'pending')) return c.status;
-  return mine.some(p => p.status === 'approved') ? 'approved' : 'rejected';
+  if (!mine.length || mine.some(p => p.status === 'pending')) return c.status;
+  // Everything about this listing is decided: show the decision that still matters most.
+  return ['approved', 'unresolved', 'rejected'].find(status => mine.some(p => p.status === status)) ?? c.status;
 };
 const approvedNote = a => byStatus('approved').some(p => !p.outdated && p.accountIds.includes(a.account_id)) ? '<div class="sub">Change approved, not sent</div>' : '';
 const stale = () => (isRunning() || data.lastRun?.status === 'failed') && data.lastSuccess ? `<div class="count">From the last successful run, ${esc(when(data.lastSuccess.finishedAt))}</div>` : '';
@@ -378,11 +386,14 @@ function modal(kind) {
   const p = proposalOf(ui.detail);
   const effect = effectOf(p);
   const ok = kind === 'approve';
-  $('#layer').innerHTML = `<div class="shade"><div class="modal" role="dialog" aria-modal="true" aria-label="${ok ? 'Confirm approval' : 'Reject proposal'}">
-    <h2>${ok ? 'Approve this change?' : 'Reject this proposal?'}</h2><p><strong>${esc(p.title)}</strong></p>
-    ${ok ? `<ol class="ops">${effect.ops.map(o => `<li>${esc(o.text)}</li>`).join('')}</ol><div class="banner info">Recorded locally only. The CRM is not changed in this phase.</div>`
-    : '<label for="why">Reason (optional)</label><textarea id="why" class="full" rows="3" maxlength="500"></textarea><p class="sub">This exact change will not be proposed again. A materially different one can come back.</p>'}
-    <div class="actions"><button class="${ok ? 'primary' : 'danger'}" data-act="confirm-${kind}">${ok ? 'Approve' : 'Reject'}</button><button data-act="close">Cancel</button></div></div></div>`;
+  const keep = kind === 'unresolved';
+  const heading = ok ? 'Approve this change?' : keep ? 'Record as unresolved' : p.reviewOnly || p.type === 'offsite' ? 'Dismiss this finding?' : 'Reject this proposal?';
+  const body = ok ? `<ol class="ops">${effect.ops.map(o => `<li>${esc(o.text)}</li>`).join('')}</ol><div class="banner info">Recorded locally only. The CRM is not changed in this phase.</div>`
+    : keep ? '<label for="why">Why is it unresolved? (required)</label><textarea id="why" class="full" rows="3" maxlength="500"></textarea><p class="sub">A local review note. It does not change any CRM status.</p>'
+      : '<label for="why">Reason (optional)</label><textarea id="why" class="full" rows="3" maxlength="500"></textarea><p class="sub">You will not be asked again unless the evidence or the proposed change differs.</p>';
+  $('#layer').innerHTML = `<div class="shade"><div class="modal" role="dialog" aria-modal="true" aria-label="${heading}">
+    <h2>${heading}</h2><p><strong>${esc(p.title)}</strong></p>${body}
+    <div class="actions"><button class="${ok || keep ? 'primary' : 'danger'}" data-act="confirm-${kind}">${ok ? 'Approve' : keep ? 'Save as unresolved' : p.reviewOnly || p.type === 'offsite' ? 'Dismiss' : 'Reject'}</button><button data-act="close">Cancel</button></div></div></div>`;
   $('#layer button').focus();
 }
 
@@ -394,7 +405,7 @@ async function decide(decision, note) {
     ui.detail = null;
     ui.tab = 'queue';
     if (decision === 'pending') ui.view = 'pending';
-    toast(decision === 'approved' ? 'Approved and saved on this computer. Nothing was sent to the CRM.' : decision === 'rejected' ? 'Rejected and saved on this computer.' : 'Moved back to pending.');
+    toast({ approved: 'Approved and saved on this computer. Nothing was sent to the CRM.', rejected: 'Saved on this computer.', unresolved: 'Recorded as unresolved on this computer.', pending: 'Moved back to pending.' }[decision]);
   }
   await refresh();
 }
@@ -419,9 +430,14 @@ document.addEventListener('click', async event => {
   else if (d.act === 'run') { await post('/api/run', {}); return refresh(); }
   else if (d.act === 'back') { if (ui.detail) ui.detail = null; else ui.compare = null; }
   else if (d.act === 'close') return close();
-  else if (d.act === 'approve' || d.act === 'reject') return modal(d.act);
+  else if (d.act === 'approve' || d.act === 'reject' || d.act === 'unresolved') return modal(d.act);
   else if (d.act === 'confirm-approve') return decide('approved', '');
   else if (d.act === 'confirm-reject') return decide('rejected', $('#why').value.trim());
+  else if (d.act === 'confirm-unresolved') {
+    const why = $('#why').value.trim();
+    if (!why) return toast('Say why it is unresolved.');
+    return decide('unresolved', why);
+  }
   else if (d.act === 'undo') return decide('pending', '');
   else if (d.act === 'elsewhere') {
     const on = shortcutOn();

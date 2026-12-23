@@ -210,3 +210,40 @@ test('a database created before the "current" column is upgraded and keeps its d
     db.close();
   }
 });
+
+test('review-only findings can be recorded as unresolved, never approved; history survives a change', t => {
+  const { analyse } = require('../src/match');
+  const { operator, account, elsewhere, listing } = require('./fixtures');
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  const save = accounts => {
+    const result = analyse({ listings: [listing()], accounts: [operator(), ...accounts], contacts: [] });
+    db.finishRun(db.startRun(), { communities: result.communities, accounts: result.accounts }, result.proposals);
+  };
+  const stray = phone => account({ account_id: 'acc-dup-90002', name: 'Fernhollow Manor', phone, ...elsewhere });
+
+  save([account(), stray('(555) 099-0001')]);
+  const [first] = db.listProposals();
+  assert.equal(first.reviewOnly, true);
+  assert.throws(() => db.decide(first.fingerprint, 'approved'), /nothing to approve/);
+  assert.throws(() => db.decide(first.fingerprint, 'unresolved', { note: '  ' }), /Say why/);
+  db.decide(first.fingerprint, 'unresolved', { note: 'Waiting to phone the site.' });
+
+  save([account(), stray('(555) 099-0001')]);
+  assert.deepEqual(db.listProposals().map(p => [p.status, p.note]), [['unresolved', 'Waiting to phone the site.']]);
+
+  save([account(), stray('(555) 099-0002')]);
+  const fresh = db.listProposals().find(p => p.status === 'pending');
+  assert.equal(fresh.reopened, true);
+  assert.deepEqual(fresh.history.map(h => [h.decision, h.note, h.sameProposal]), [['unresolved', 'Waiting to phone the site.', false]]);
+});
+
+test('a finding that proposes a change cannot be recorded as unresolved', t => {
+  const { analyse } = require('../src/match');
+  const { operator, account, elsewhere, listing } = require('./fixtures');
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  const result = analyse({ listings: [listing()], accounts: [operator(), account({ ...elsewhere })], contacts: [] });
+  db.finishRun(db.startRun(), { communities: [], accounts: [] }, result.proposals);
+  assert.throws(() => db.decide(result.proposals[0].fingerprint, 'unresolved', { note: 'x' }), /review-only/);
+});
