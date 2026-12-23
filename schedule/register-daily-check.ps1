@@ -19,6 +19,8 @@
   Remove it:
       .\schedule\register-daily-check.ps1 -Remove
 
+  To change the time, remove the task and register it again with -At.
+
 .PARAMETER At
   Time of day for the daily run, for example 06:30.
 #>
@@ -32,8 +34,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $runner = Join-Path $PSScriptRoot 'daily-check.cmd'
+$existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 
 if ($Remove) {
+  if (-not $existing) { Write-Host "There is no task named '$TaskName'. Nothing to remove."; return }
   if ($PSCmdlet.ShouldProcess($TaskName, 'Remove the scheduled task')) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     Write-Host "Removed '$TaskName'."
@@ -42,12 +46,19 @@ if ($Remove) {
 }
 
 if (-not (Test-Path $runner)) { throw "Cannot find $runner" }
+if ($existing) {
+  # Registering over it would silently switch an enabled task off again.
+  throw "A task named '$TaskName' already exists (state: $($existing.State)). Remove it first with -Remove, then register it again."
+}
 
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$runner`"" -WorkingDirectory $repo
+# The doubled quotes keep the path in one piece for cmd.exe even when it
+# contains spaces or an ampersand.
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"`"$runner`"`"" -WorkingDirectory $repo
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
 # -Disable: the task exists but does not run until someone enables it.
 # IgnoreNew: a run that is still going is never doubled up.
-$settings = New-ScheduledTaskSettingsSet -Disable -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+# The two battery switches let it run on a laptop that is not plugged in.
+$settings = New-ScheduledTaskSettingsSet -Disable -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 $description = 'Reads the operator website and the CRM once a day and updates the local review queue. Read-only: it never changes the CRM.'
 
 if ($PSCmdlet.ShouldProcess($TaskName, "Register a DISABLED daily task at $At that runs $runner")) {

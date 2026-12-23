@@ -1,0 +1,5 @@
+# One line-ending convention for everyone, whatever their Git settings.
+* text=auto eol=lf
+# Windows command and PowerShell scripts are run by tools that expect CRLF.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
