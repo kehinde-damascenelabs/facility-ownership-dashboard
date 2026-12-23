@@ -12,16 +12,20 @@
 // thing under review.
 import { normStreet, normName, normPhone, normPerson, sameText } from './normalize.js';
 
+// Two values match only when there is something to compare. "Coming soon" in
+// the phone field has no digits, and must not match a record with no phone.
+const both = (a, b) => !!a && a === b;
+
 export function signals(listing, account, contacts = []) {
   const sameState = sameText(listing.state, account.billing_state);
   const sameCity = sameState && sameText(listing.city, account.billing_city);
-  const street = !!listing.street && normStreet(listing.street) === normStreet(account.billing_street);
+  const street = both(normStreet(listing.street), normStreet(account.billing_street));
+  const person = normPerson(listing.administrator);
   return {
-    address: street && sameState && (sameCity || listing.zip === account.billing_zip),
-    name: normName(listing.name) === normName(account.name),
-    phone: !!listing.phone && normPhone(listing.phone) === normPhone(account.phone),
-    administrator: !!listing.administrator
-      && contacts.some((c) => normPerson(c.name) === normPerson(listing.administrator)),
+    address: street && sameState && (sameCity || both(listing.zip, account.billing_zip)),
+    name: both(normName(listing.name), normName(account.name)),
+    phone: both(normPhone(listing.phone), normPhone(account.phone)),
+    administrator: !!person && contacts.some((c) => normPerson(c.name) === person),
     sameCity,
   };
 }

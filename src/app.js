@@ -99,8 +99,12 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
       else if (!crm.allowWrites) apply = { status: 'not_sent', steps: ['Writes to the live CRM are switched off. Nothing was sent.'] };
       else {
         // Records that earlier attempts of this same approval created, so a
-        // create is never sent a second time.
-        const priorCreated = store.decisions(operator.key).filter((d) => d.item_key === key && d.target === config.target).flatMap((d) => d.apply_detail?.created ?? []);
+        // create is never sent a second time. "Same approval" means the same
+        // item with the same proposal: a record made for an older, different
+        // proposal is found by its name and address instead, or not at all.
+        const priorCreated = store.decisions(operator.key)
+          .filter((d) => d.item_key === key && d.target === config.target && d.fingerprint === item.fingerprint)
+          .flatMap((d) => d.apply_detail?.created ?? []);
         apply = await applyAction(item.action, crm, { priorCreated });
       }
     }

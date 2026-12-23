@@ -164,6 +164,22 @@ test('an error page that repeats the token or the address back is blanked before
   assert.match(failure.message, /^GET \/api\/v1\/me answered 401: Bad credentials: Bearer \[hidden\] for https:\/\/\[hidden\]\/api$/);
 });
 
+test('a token far into a long, pretty-printed error page is still blanked, not cut in half', async () => {
+  // 290 characters of padding put the token across the point where the text used to be cut.
+  const body = `{\n  "detail": "${'x'.repeat(270)}",\n  "token": "${TOKEN}"\n}`;
+  const fetchImpl = async () => ({ ok: false, status: 403, text: async () => body });
+  const failure = await request('https://crm.invalid/api/v1/me', { fetchImpl, secrets: [TOKEN] }).catch((e) => e);
+  for (let cut = 6; cut <= TOKEN.length; cut += 1) assert.ok(!failure.message.includes(TOKEN.slice(0, cut)), `no ${cut}-character piece of the token`);
+  assert.ok(failure.message.length < 260);
+});
+
+test('the host is blanked with or without its port, in any letter case', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 502, text: async () => 'Upstream CRM.Invalid:8443 failed; retry at crm.invalid or CRM.INVALID' });
+  const failure = await request('https://crm.invalid:8443/api/v1/me', { fetchImpl, retries: 0 }).catch((e) => e);
+  assert.ok(!/crm\.invalid/i.test(failure.message), failure.message);
+  assert.match(failure.message, /^GET \/api\/v1\/me answered 502: Upstream \[hidden\] failed; retry at \[hidden\] or \[hidden\]$/);
+});
+
 test('a refused connection is described by its code, without the address', async () => {
   const fetchImpl = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 203.0.113.9:443'), { code: 'ECONNREFUSED' }) }); };
   const failure = await request('https://crm.invalid/api/v1/accounts', { fetchImpl, retries: 0 }).catch((e) => e);

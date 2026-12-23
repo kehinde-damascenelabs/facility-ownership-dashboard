@@ -81,6 +81,24 @@ test('stops when a community page has an unknown field and no phone: the field m
   await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /has a field this tool does not know \("main line"\) and no phone/);
 });
 
+test('fields are read when their tags carry attributes', async () => {
+  const site = fakeSite(world().listings);
+  const page = await site.fetchText(`${BASE}/communities/bellhaven-of-goshen`);
+  site.override('/communities/bellhaven-of-goshen', page.replaceAll('<dt>', '<dt class="label">').replaceAll('<dd>', '<dd class="value" data-kind="x">'));
+  const result = await scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText });
+  const goshen = result.listings.find((l) => l.id === 'bellhaven-of-goshen');
+  assert.equal(goshen.phone, '(555) 010-0003');
+  assert.equal(goshen.administrator, 'Gus Same');
+});
+
+test('stops when a labelled field on a community page could not be read with its value', async () => {
+  const site = fakeSite(world().listings);
+  const page = await site.fetchText(`${BASE}/communities/bellhaven-of-goshen`);
+  // The phone is still on the page, in a layout this tool does not read. It must not pass for "not published".
+  site.override('/communities/bellhaven-of-goshen', page.replace(/<dt>Phone<\/dt><dd>([^<]*)<\/dd>/, '<dt>Phone</dt><div class="tel">$1</div>'));
+  await assert.rejects(() => scrapeBellhaven({ baseUrl: BASE, fetchText: site.fetchText }), /has 4 labelled fields but 3 could be read\. The page layout may have changed/);
+});
+
 test('an extra field on a page that still has phone and administrator is reported, and the read goes on', async () => {
   const site = fakeSite(world().listings);
   const page = await site.fetchText(`${BASE}/communities/bellhaven-of-goshen`);

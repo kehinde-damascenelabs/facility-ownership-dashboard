@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
+import { applyAction } from '../src/review/apply.js';
 import { world, fakeSite, seededSimulator, testConfig, find } from './helpers/world.js';
 
 async function setup() {
@@ -242,6 +243,13 @@ test('a create that lost its parent is not repeated: the account is found by nam
   assert.equal(find(state, 'create_account|bellhaven-of-batavia'), undefined);
   assert.equal(find(state, `parent|${created.account_id}`).title, 'No parent company');
   assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+
+  // The second approval is of the parent item, and it creates nothing.
+  sim.ignoreFields = [];
+  assert.equal((await decide(app, `parent|${created.account_id}`)).apply.status, 'applied');
+  assert.equal(sim.accounts.get(created.account_id).parent_id, 'P-BELL');
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
+  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1, 'one create, ever');
 });
 
 test('a create whose read-back could not be read is retried by ID, even when the account cannot be found by name and address', async (t) => {
@@ -277,15 +285,60 @@ test('a create whose read-back could not be read succeeds on retry without a sec
   assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1);
 });
 
-test('a contact whose read-back does not match is not created twice', async (t) => {
+test('a contact stored without its title stays on the worklist and is not created twice', async (t) => {
   const { app, sim } = await setup();
   t.after(() => app.close());
+  const lias = () => [...sim.contacts.values()].filter((c) => c.name === 'Lia New');
+  const posts = () => writes(sim).filter((w) => w === 'POST /api/v1/contacts').length;
   sim.ignoreFields = ['title'];
   const first = await decide(app, 'administrator|A-LIMA');
   assert.equal(first.apply.status, 'failed');
   assert.match(first.apply.error, /Read-back did not confirm the new contact: title/);
-  assert.equal([...sim.contacts.values()].filter((c) => c.name === 'Lia New').length, 1);
-  assert.equal(writes(sim).filter((w) => w === 'POST /api/v1/contacts').length, 1);
+  assert.equal(lias().length, 1);
+
+  // The contact exists now. What is missing is its title, and that is the item.
+  const item = find(app.getState(), 'administrator|A-LIMA');
+  assert.equal(item.title, 'Administrator contact has no title');
+  assert.equal(item.status, 'open');
+  assert.equal(item.action.type, 'update_contact');
+
+  // While the CRM still drops the title, approving again fails again and creates nothing.
+  const second = await decide(app, 'administrator|A-LIMA');
+  assert.equal(second.apply.status, 'failed');
+  assert.match(second.apply.error, /Read-back did not confirm the update to Lia New: title/);
+  assert.equal(find(app.getState(), 'administrator|A-LIMA').status, 'apply_failed');
+  assert.equal(posts(), 1);
+
+  // A full check does not lose it either.
+  await app.runCheckNow('manual');
+  assert.equal(find(app.getState(), 'administrator|A-LIMA').title, 'Administrator contact has no title');
+
+  // Once the CRM keeps the title, the same approval settles it.
+  sim.ignoreFields = [];
+  assert.equal((await decide(app, 'administrator|A-LIMA')).apply.status, 'applied');
+  assert.equal(lias().length, 1);
+  assert.equal(lias()[0].title, 'Administrator');
+  assert.equal(find(app.getState(), 'administrator|A-LIMA'), undefined);
+  assert.equal(posts(), 1, 'one create, ever');
+});
+
+test('a contact whose read-back could not be read is found again, checked, and not created twice', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  const posts = () => writes(sim).filter((w) => w === 'POST /api/v1/contacts').length;
+  // Stored without its title, and the read-back fails, so the local copy never hears of it.
+  sim.ignoreFields = ['title'];
+  for (let i = 0; i < 3; i += 1) sim.failNext({ method: 'GET', path: '/api/v1/contacts/003', when: 'before' });
+  const first = await decide(app, 'administrator|A-LIMA');
+  assert.equal(first.apply.status, 'failed');
+  assert.equal(first.apply.created.length, 1, 'the ID was kept although the read-back failed');
+  assert.equal(find(app.getState(), 'administrator|A-LIMA').action.type, 'create_contact', 'the item is unchanged');
+
+  // The retry finds the contact, holds it to the comparison it never passed, and creates nothing.
+  const retry = await decide(app, 'administrator|A-LIMA');
+  assert.equal(retry.apply.status, 'failed');
+  assert.match(retry.apply.error, /Read-back did not confirm the contact an earlier attempt created .*: title/);
+  assert.equal(posts(), 1, 'one create, ever');
 });
 
 // ---- the billing rules are checked on the record as it is at the moment of writing ----
@@ -343,4 +396,79 @@ test('an ownership change points at the account that already exists instead of c
   assert.equal(old.chow_current_account, 'A-TIFFIN-NEW');
   assert.equal(old.parent_id, 'P-CEDAR');
   assert.equal(named(sim, 'Bellhaven of Tiffin').length, 2);
+});
+
+// ---- found by the second independent review ----
+
+test('two accounts kept for billing for one community: one new account, and both end up pointing at it', async (t) => {
+  const data = world();
+  data.accounts.push({ ...data.accounts.find((a) => a.account_id === 'A-TIFFIN'), account_id: 'A-TIFFIN-B', parent_id: 'P-HARB', parent_name: 'Harborview Care Group (Parent Account)' });
+  const sim = seededSimulator(data);
+  const app = await createApp(testConfig(), { simulator: sim, fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+
+  const first = await decide(app, 'parent|A-TIFFIN');
+  assert.equal(first.apply.status, 'applied', first.apply.error);
+  const fresh = tiffinAccounts(sim).find((a) => a.parent_id === 'P-BELL');
+  assert.equal(sim.accounts.get('A-TIFFIN').chow_current_account, fresh.account_id);
+
+  // The second kept account is now only pointed at the account that exists.
+  const second = find(app.getState(), 'parent|A-TIFFIN-B');
+  assert.equal(second.action.type, 'update_account');
+  assert.equal((await decide(app, 'parent|A-TIFFIN-B')).apply.status, 'applied');
+  assert.equal(sim.accounts.get('A-TIFFIN-B').chow_current_account, fresh.account_id);
+  assert.equal(sim.accounts.get('A-TIFFIN-B').parent_id, 'P-HARB', 'and keeps its own parent');
+  assert.equal(tiffinAccounts(sim).length, 3, 'two kept accounts and exactly one new one');
+});
+
+test('a record the reviewer ruled out is not reported as the account that was created', async (t) => {
+  const data = world();
+  // The website lists the same community twice, under two addresses of its own.
+  data.listings.push({ ...data.listings.find((l) => l.id === 'bellhaven-of-maplewood'), id: 'bellhaven-of-maplewood-2' });
+  const sim = seededSimulator(data);
+  const app = await createApp(testConfig(), { simulator: sim, fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await decide(app, 'possible_match|bellhaven-of-maplewood-2|A-MAPLE', 'reject', 'A second licence, billed separately.');
+  const create = find(app.getState(), 'create_account|bellhaven-of-maplewood-2');
+  assert.deepEqual(create.action.notAccounts, ['A-MAPLE']);
+  const { apply } = await decide(app, 'create_account|bellhaven-of-maplewood-2');
+  assert.equal(apply.status, 'applied', apply.error);
+  assert.ok(apply.steps.some((s) => /^Creating account/.test(s)), 'it says what it did: it created an account');
+  assert.ok(!apply.steps.some((s) => /Found the account already in the CRM/.test(s)));
+  assert.equal([...sim.accounts.values()].filter((a) => a.name === 'Bellhaven of Maplewood').length, 2);
+});
+
+test('a record made for an older proposal is not mistaken for this approval\'s own', async (t) => {
+  const data = world();
+  const sim = seededSimulator(data);
+  const app = await createApp(testConfig(), { simulator: sim, fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  assert.equal((await decide(app, 'create_account|bellhaven-of-batavia')).apply.status, 'applied');
+  const [old] = named(sim, 'Bellhaven of Batavia');
+
+  // The community moves. The reviewer rules that the old record is the old building.
+  Object.assign(data.listings.find((l) => l.id === 'bellhaven-of-batavia'), { street: '71 New Site Rd', phone: '(555) 010-0077', administrator: '' });
+  await app.runCheckNow('manual');
+  await decide(app, `possible_match|bellhaven-of-batavia|${old.account_id}`, 'reject', 'The old building. It stays open under another name.');
+  const { apply } = await decide(app, 'create_account|bellhaven-of-batavia');
+  assert.equal(apply.status, 'applied', apply.error);
+  assert.equal(named(sim, 'Bellhaven of Batavia').length, 2);
+  assert.equal(named(sim, 'Bellhaven of Batavia').find((a) => a.account_id !== old.account_id).billing_street, '71 New Site Rd');
+});
+
+test('a billing rule that cannot be checked does not pass', async () => {
+  // The single-record read leaves the billing figures out.
+  const crm = { getAccount: async () => ({ account_id: 'X', name: 'Somewhere', parent_id: 'P-OLD', status: 'Active' }), updateAccount: async () => { throw new Error('must not be sent'); } };
+  for (const action of [
+    { type: 'update_account', accountId: 'X', set: { parent_id: 'P-NEW' }, expect: { parent_id: 'P-OLD' } },
+    { type: 'update_account', accountId: 'X', set: { duplicate_of_account: 'Y', status: 'Inactive' }, expect: {}, requireNoBalance: true },
+  ]) {
+    const result = await applyAction(action, crm);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.stale, true);
+    assert.match(result.error, /did not return the billing figures for Somewhere, so the billing rule could not be checked\. Nothing was sent\./);
+  }
 });

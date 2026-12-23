@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { createApp } from '../src/app.js';
 import { createCrmClient } from '../src/crm/client.js';
 import { world, fakeSite, seededSimulator, directFetch, testConfig, find } from './helpers/world.js';
@@ -242,12 +243,25 @@ test('contacts that point to accounts missing from the same read change nothing'
   assert.match(error, /1 contacts point to accounts that were not in the CRM read; the read is inconsistent/);
 });
 
-test('a failed check names the source that failed and the request, not the address', async (t) => {
+test('a failed check names the source that failed and the request', async (t) => {
   const { app, site } = await setup();
   t.after(() => app.close());
   site.fail('/about');
   const failed = await app.runCheckNow('manual');
   assert.match(failed.error, /^Website: GET \/about timed out$/);
+});
+
+test('a website that cannot be reached is reported without its address, through the real request code', async (t) => {
+  // No stand-in website here: the app's own reader and its own request code run
+  // against a local port where nothing is listening.
+  const closed = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+  const app = await createApp({ ...testConfig(), siteUrl: `http://127.0.0.1:${closed}` }, { simulator: seededSimulator(world()) });
+  t.after(() => app.close());
+  const failed = await app.runCheckNow('manual');
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /^Website: GET \/communities could not be reached \([A-Z_]+\)$/);
+  assert.ok(!failed.error.includes('127.0.0.1') && !failed.error.includes(String(closed)), 'neither the host nor the port is in the message');
+  assert.equal(app.getState().hasSnapshot, false, 'and nothing was saved');
 });
 
 // ---- a check and a change to the CRM that overlap ----
@@ -336,4 +350,62 @@ test('a facility counts as reconciled once every difference has a decision', asy
   assert.equal(state.listings.find((l) => l.id === 'bellhaven-of-ashtabula').review, 'reconciled');
   assert.equal(state.accounts.find((a) => a.account_id === 'A-ASH').review, 'reconciled');
   assert.equal(state.counts.reconciled, 1);
+});
+
+// ---- found by the second independent review ----
+
+test('a "different facility" ruling stands through unrelated changes and is asked again when new evidence points to the record', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-at-union-square|A-UNION';
+  const create = 'create_account|bellhaven-at-union-square';
+  await decide(app, key, 'reject', 'Different street, phone and administrator.');
+  assert.equal(find(app.getState(), create).status, 'open');
+
+  // The record changes in a way that says nothing about who it is.
+  sim.accounts.get('A-UNION').care_type = 'Skilled Nursing';
+  await app.runCheckNow('schedule');
+  assert.equal(find(app.getState(), key).status, 'rejected', 'the ruling stands');
+  assert.equal(find(app.getState(), create).status, 'open');
+
+  // Then it gains the published phone. That is new evidence the ruling never weighed.
+  sim.accounts.get('A-UNION').phone = '(555) 010-0008';
+  await app.runCheckNow('schedule');
+  const question = find(app.getState(), key);
+  assert.equal(question.status, 'open');
+  assert.match(question.reopened, /needs a fresh decision/);
+  assert.equal(question.previous.reason, 'Different street, phone and administrator.', 'the old answer is shown as history');
+  assert.equal(find(app.getState(), create), undefined, 'and nothing is created while it is open');
+  assert.deepEqual(writes(sim), []);
+});
+
+test('a "same facility" ruling is asked again when the evidence it rested on is gone', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-of-port-clinton|A-PC-OLD';
+  await decide(app, key, 'approve', 'Old record of the same building.');
+  assert.equal(find(app.getState(), 'duplicate|A-PC-OLD').status, 'open');
+  // The answer rested on the shared address. The record then moves to another
+  // street, and is a question again only because it now carries the published phone.
+  Object.assign(sim.accounts.get('A-PC-OLD'), { billing_street: '9 Other Way', phone: '(555) 010-0004' });
+  await app.runCheckNow('schedule');
+  const question = find(app.getState(), key);
+  assert.equal(question.title, 'Record with the published phone number');
+  assert.equal(question.status, 'open', 'the old answer does not carry over to different evidence');
+  assert.equal(find(app.getState(), 'duplicate|A-PC-OLD'), undefined, 'and no duplicate is proposed on the strength of it');
+});
+
+test('a record that already stands for one community cannot be approved as a second one, and the listing is not shown as settled', async (t) => {
+  const { app } = await setup((d) => {
+    d.listings.push({ id: 'bellhaven-annex', name: 'Bellhaven Annex', street: '10 Larch Ln', city: 'Maplewood', state: 'OH', zip: '44001', care: ['Memory Support'], administrator: 'Mia Other', phone: '(555) 010-0099' });
+  });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-annex|A-MAPLE';
+  await assert.rejects(() => decide(app, key, 'approve', 'Same campus.'), /there is nothing to approve/);
+  assert.equal(app.getState().listings.find((l) => l.id === 'bellhaven-annex').review, 'needs_decision');
+  await decide(app, key, 'reject', 'A separate building with its own licence.');
+  assert.equal(find(app.getState(), 'create_account|bellhaven-annex').status, 'open');
 });

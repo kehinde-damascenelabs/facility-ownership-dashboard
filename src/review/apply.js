@@ -8,9 +8,10 @@
 //   3. READ BACK and compare. Only a confirmed read-back counts as applied.
 //
 // Creating a record has one more rule: it is sent at most once per approval.
-// The ID the CRM returns is kept in the decision log the moment it arrives. A
-// later attempt looks that record up, and looks for any existing record with
-// the same name and address, before it would ever create another.
+// The ID the CRM returns is handed back with the attempt's result, also when a
+// later step of that attempt fails, and is saved with the decision. A later
+// attempt looks that record up, and looks for any existing record with the
+// same name and address, before it would ever create another.
 import { normName, normStreet, normPerson, sameText } from '../match/normalize.js';
 import { hasBillingHold } from '../match/findings.js';
 
@@ -44,6 +45,11 @@ async function updateAccount(action, crm, ctx) {
 
   // The billing rules are checked on the record as it is now, not as it was
   // when the item was shown. Billing figures move between a review and a click.
+  // A read that leaves the figures out cannot be checked, so it does not pass.
+  const billingMatters = 'parent_id' in set || action.requireBillingHold || action.requireNoBalance;
+  if (billingMatters && !('lifetime_revenue' in before && 'outstanding_ar' in before)) {
+    throw new StaleError(`The CRM did not return the billing figures for ${before.name}, so the billing rule could not be checked. Nothing was sent.`);
+  }
   if ('parent_id' in set && hasBillingHold(before)) {
     throw new StaleError(`${before.name} now has both revenue history (${money(before.lifetime_revenue)}) and an unpaid balance (${money(before.outstanding_ar)}). Its parent must not be changed: the account is kept and a new one is created instead. Nothing was sent. Run a new check.`);
   }
@@ -135,7 +141,7 @@ async function changeOfOwnership(action, crm, ctx) {
   if (!same(old.parent_id, action.expect.parent_id)) throw new StaleError(`${old.name} has a different parent than when this was reviewed. Nothing was sent. Run a new check.`);
   if (!hasBillingHold(old)) throw new StaleError(`${old.name} no longer has both revenue and an unpaid balance, so the keep-and-create rule may not apply. Nothing was sent. Run a new check.`);
 
-  const fresh = await findOrCreateAccount(action.account, crm, ctx, { excludeIds: [old.account_id] });
+  const fresh = await findOrCreateAccount(action.account, crm, ctx, { excludeIds: [old.account_id, ...(action.alsoKept ?? [])] });
   ctx.step(`Linking ${old.name} to the new account.`);
   await crm.updateAccount(old.account_id, { chow_current_account: fresh.account_id });
   const after = await crm.getAccount(old.account_id);
@@ -167,6 +173,29 @@ async function createContact(action, crm, ctx) {
   ctx.step(`Read back and confirmed the new contact ${after.contact_id}.`);
 }
 
+// Changes fields on a contact that is already on the account, for example a
+// title the CRM did not keep when the contact was created.
+async function updateContact(action, crm, ctx) {
+  const contact = await crm.getContact(action.contactId);
+  if (!contact) throw new StaleError('The contact is no longer in the CRM. Run a new check.');
+  if (Object.entries(action.set).every(([key, value]) => same(contact[key], value))) {
+    ctx.step(`${contact.name}: the change is already in the CRM. Nothing was sent.`);
+    ctx.records.contacts.push(contact);
+    return;
+  }
+  if (!same(contact.account_id, action.accountId)) throw new StaleError(`${contact.name} is no longer a contact on that account. Nothing was sent. Run a new check.`);
+  for (const [key, value] of Object.entries(action.expect ?? {})) {
+    if (!same(contact[key], value)) throw new StaleError(`${contact.name}: ${key} is now "${contact[key] ?? ''}", not "${value}" as when this was reviewed. Nothing was sent. Run a new check.`);
+  }
+  ctx.step(`Sending update to the contact ${contact.name}: ${Object.keys(action.set).join(', ')}.`);
+  await crm.updateContact(action.contactId, action.set);
+  const after = await crm.getContact(action.contactId);
+  if (!after) throw new Error(`${contact.name} could not be read back after the update.`);
+  ctx.records.contacts.push(after);
+  assertFields(after, { ...action.set, account_id: action.accountId, name: contact.name }, `the update to ${contact.name}`);
+  ctx.step(`Read back and confirmed: ${Object.entries(action.set).map(([k, v]) => `${k} = "${v}"`).join(', ')}.`);
+}
+
 async function moveContact(action, crm, ctx) {
   const contact = await crm.getContact(action.contactId);
   if (!contact) throw new StaleError('The contact is no longer in the CRM. Run a new check.');
@@ -193,9 +222,12 @@ export const LOCAL_ACTIONS = new Set(['none', 'confirm_identity']);
 
 const HANDLERS = {
   update_account: updateAccount,
-  create_account: (action, crm, ctx) => findOrCreateAccount(action.account, crm, ctx),
+  // notAccounts: records the reviewer ruled out. They are not "the account
+  // already in the CRM", even if they carry the same name and address.
+  create_account: (action, crm, ctx) => findOrCreateAccount(action.account, crm, ctx, { excludeIds: action.notAccounts ?? [] }),
   chow: changeOfOwnership,
   create_contact: createContact,
+  update_contact: updateContact,
   move_contact: moveContact,
 };
 

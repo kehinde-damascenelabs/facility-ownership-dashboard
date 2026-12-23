@@ -16,10 +16,20 @@ const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decide
 
 // A ruling on who a record is ("same facility" / "different facility") holds
 // for as long as the listing, the record and the published location are the
-// same, even after the record's name, parent or phone has been corrected.
+// same, even after the record's parent has been corrected. It is also tied to
+// the evidence it was given on, in one direction each:
+//   "same facility"       stands while none of the evidence it rested on is gone
+//   "different facility"  stands while no new evidence points to the record
 // "Unresolved" is not a ruling: it is tied to the exact evidence it was given on.
-const rulingHolds = (item, d) => item.kind === 'possible_match' && d.decision !== 'unresolved'
-  && !!item.identityFingerprint && d.item?.identityFingerprint === item.identityFingerprint;
+const EVIDENCE = ['address', 'name', 'phone', 'administrator'];
+const rulingHolds = (item, d) => {
+  if (item.kind !== 'possible_match' || d.decision === 'unresolved') return false;
+  if (!item.identityFingerprint || d.item?.identityFingerprint !== item.identityFingerprint) return false;
+  const then = d.item.identityEvidence;
+  const now = item.identityEvidence;
+  if (!then || !now) return false;
+  return d.decision === 'approve' ? EVIDENCE.every((k) => !then[k] || now[k]) : EVIDENCE.every((k) => !now[k] || then[k]);
+};
 
 export function statusFor(item, decision, target) {
   if (item.stance === 'wait') return { status: 'waiting', decision: null, previous: null, reopened: null };

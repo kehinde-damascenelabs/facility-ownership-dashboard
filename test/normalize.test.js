@@ -27,7 +27,7 @@ test('phones, people and PO boxes', () => {
   assert.equal(distinctivePhrase('Bellhaven at Union Square', ['bellhaven']), 'union square');
 });
 
-test('identity rule: one kind of evidence is a question, two are a link', () => {
+test('identity rule: the address plus one more, or the name in the same city plus one more, is a link; anything less is a question', () => {
   const listing = { name: 'Bellhaven of Port Clinton', street: '40 Heron Point Dr', city: 'Port Clinton', state: 'OH', zip: '44004', phone: '(555) 010-0004', administrator: 'Pat Same' };
   const at = (name, street, phone) => ({ name, billing_street: street, billing_city: 'Port Clinton', billing_state: 'OH', billing_zip: '44004', phone });
   assert.equal(linkStrength(signals(listing, at('Harborview Nursing & Rehab of Port Clinton', '40 Heron Point Drive', '(555) 030-0004'))), 'candidate');
@@ -39,6 +39,12 @@ test('identity rule: one kind of evidence is a question, two are a link', () => 
   assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', '(555) 010-0004'))), 'candidate', 'the published phone alone is a question');
   assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', ''), [{ name: 'Pat Same' }])), 'candidate', 'the published administrator in the same city is a question');
   assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', '(555) 030-0004'))), null, 'nothing in common');
+  // Two kinds of evidence are not always a link: without the address or the name in this city, it stays a question.
+  assert.equal(linkStrength(signals(listing, at('Old Name', '9 Other Way', '(555) 010-0004'), [{ name: 'Pat Same' }])), 'candidate', 'phone and administrator, at another address under another name');
+  assert.equal(linkStrength(signals(listing, { ...at('Bellhaven of Port Clinton', '9 Other Way', '(555) 010-0004'), billing_city: 'Toledo' })), 'candidate', 'name and phone, in another city');
+  // Nothing to compare is not a match.
+  assert.equal(linkStrength(signals({ ...listing, phone: 'Coming soon' }, at('Old Name', '9 Other Way', ''))), null, 'no digits on either side is not "the same phone"');
+  assert.equal(linkStrength(signals({ ...listing, administrator: '—' }, at('Old Name', '9 Other Way', ''), [{ name: '' }])), null, 'no name on either side is not "the same person"');
   assert.equal(linkStrength(signals(listing, { ...at('Bellhaven of Port Clinton', '40 Heron Point Dr', ''), billing_state: 'CO', billing_city: 'Denver', billing_zip: '80000' })), null, 'same name in another state');
   assert.equal(linkStrength(signals(listing, { ...at('Old Name', '9 Other Way', ''), billing_state: 'CO', billing_city: 'Denver' }, [{ name: 'Pat Same' }])), null, 'a person of the same name in another city');
 });

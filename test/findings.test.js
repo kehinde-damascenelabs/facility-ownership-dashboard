@@ -367,3 +367,101 @@ test('the reason for a link notes a name that only matches once spelling is set 
   const ev = run((d) => { Object.assign(d.accounts.find((a) => a.account_id === 'A-GOSHEN'), { name: 'The Bellhaven of Goshen' }); });
   assert.match(get(ev, 'phone|A-GOSHEN').basis, /^Name \(written differently\), street address and administrator match the website\.$/);
 });
+
+// ---- found by the second independent review ----
+
+const annex = { id: 'bellhaven-annex', name: 'Bellhaven Annex', street: '10 Larch Ln', city: 'Maplewood', state: 'OH', zip: '44001', care: ['Memory Support'], administrator: 'Mia Other', phone: '(555) 010-0099' };
+
+test('a record that already stands for one community cannot be confirmed as a second one', () => {
+  // Only the address ties A-MAPLE to the annex. To Maplewood it is tied by everything.
+  const key = 'possible_match|bellhaven-annex|A-MAPLE';
+  const ev = run((d) => { d.listings.push(annex); });
+  const question = get(ev, key);
+  assert.equal(question.title, 'Record already linked to another community');
+  assert.equal(question.action.type, 'none', 'approving is not offered, from the start');
+  assert.ok(tones(question).some((line) => /already linked to Bellhaven of Maplewood/.test(line)));
+
+  // Even a saved "same facility" answer is not accepted for it.
+  const forced = run((d) => { d.listings.push(annex); }, new Map([['bellhaven-annex|A-MAPLE', { ruling: 'same', reason: 'Looks the same to me.' }]]));
+  assert.equal(forced.accounts.find((a) => a.account_id === 'A-MAPLE').listingId, 'bellhaven-of-maplewood');
+  assert.equal(get(forced, key).action.type, 'none');
+  assert.equal(forced.listings.find((l) => l.id === 'bellhaven-annex').link, 'possible', 'the listing is never shown as settled without an account');
+  assert.deepEqual(keys(forced, 'bellhaven-of-maplewood'), []);
+
+  // Ruling it out is the way forward: then the annex gets its own account.
+  const ruled = run((d) => { d.listings.push(annex); }, new Map([['bellhaven-annex|A-MAPLE', { ruling: 'different', reason: 'Separate building.' }]]));
+  assert.equal(get(ruled, 'create_account|bellhaven-annex').stance, 'change');
+});
+
+test('one record confirmed for two listings stays with the first, and the second answer is asked again', () => {
+  const second = { id: 'bellhaven-harbor-house', name: 'Bellhaven Harbor House', street: '40 Heron Point Dr', city: 'Port Clinton', state: 'OH', zip: '44004', care: ['Assisted Living'], administrator: 'Hal Other', phone: '(555) 010-0098' };
+  const key = 'possible_match|bellhaven-harbor-house|A-PC-OLD';
+  const asked = get(run((d) => { d.listings.push(second); }), key);
+  assert.equal(asked.action.type, 'confirm_identity', 'nothing links the record yet, so the question can be answered either way');
+
+  const both = run((d) => { d.listings.push(second); }, new Map([
+    ['bellhaven-of-port-clinton|A-PC-OLD', { ruling: 'same', reason: 'Old record of the same building.' }],
+    ['bellhaven-harbor-house|A-PC-OLD', { ruling: 'same', reason: 'Old record of the same building.' }],
+  ]));
+  assert.equal(both.accounts.find((a) => a.account_id === 'A-PC-OLD').listingId, 'bellhaven-of-port-clinton');
+  const again = get(both, key);
+  assert.equal(again.title, 'Record already linked to another community');
+  assert.equal(again.action.type, 'none');
+  assert.notEqual(again.identityFingerprint, asked.identityFingerprint, 'so the earlier "same facility" answer no longer counts');
+});
+
+test('website text that is not a phone number matches nothing and is never written as a phone', () => {
+  const ev = run((d) => {
+    d.listings.find((l) => l.id === 'bellhaven-of-goshen').phone = 'Coming soon';
+    d.listings.find((l) => l.id === 'bellhaven-of-batavia').phone = 'Coming soon';
+    d.accounts.find((a) => a.account_id === 'A-OTHER').phone = '';
+    d.accounts.find((a) => a.account_id === 'A-UNION').phone = '';
+  });
+  assert.ok(!ev.items.some((i) => i.kind === 'possible_match' && ['A-OTHER'].includes(i.accountId)), 'a record with no phone is not a match for it');
+  assert.equal(get(ev, 'phone|A-GOSHEN'), undefined, 'and it is not proposed as the new phone');
+  const row = ev.comparisons['bellhaven-of-goshen'].records[0].fields.find((f) => f.field === 'phone');
+  assert.equal(row.result, 'na');
+  assert.equal(row.site, 'Coming soon', 'the text is still shown');
+  assert.match(row.note, /not a phone number/);
+  assert.equal(get(ev, 'create_account|bellhaven-of-batavia').action.account.phone, '');
+});
+
+test('the published administrator as a contact with no title is a difference, settled by setting the title', () => {
+  const ev = run((d) => { d.contacts.find((c) => c.contact_id === 'C-GOSHEN').title = ''; });
+  const item = get(ev, 'administrator|A-GOSHEN');
+  assert.equal(item.title, 'Administrator contact has no title');
+  assert.equal(item.stance, 'change');
+  assert.deepEqual(item.action, { type: 'update_contact', contactId: 'C-GOSHEN', accountId: 'A-GOSHEN', set: { title: 'Administrator' }, expect: { title: '' } });
+  assert.match(item.effect, /No contact is created/);
+  assert.equal(ev.accounts.find((a) => a.account_id === 'A-GOSHEN').differences, 2, 'phone and the missing title');
+  // With a title, any title, the person is on the account and nothing is proposed.
+  const titled = run((d) => { d.contacts.find((c) => c.contact_id === 'C-GOSHEN').title = 'Executive Director'; });
+  assert.equal(get(titled, 'administrator|A-GOSHEN'), undefined);
+});
+
+test('a duplicate is not recommended when marking it would leave no Active record', () => {
+  const ev = run((d) => { d.accounts.find((a) => a.account_id === 'A-OWO-1').status = 'Inactive'; });
+  const dup = get(ev, 'duplicate|A-OWO-2');
+  assert.equal(dup.stance, 'none');
+  assert.ok(tones(dup).some((line) => /would leave the community with no Active record/.test(line)));
+  assert.notEqual(dup.fingerprint, get(run(), 'duplicate|A-OWO-2').fingerprint);
+});
+
+test('two accounts kept for billing for one community do not stand in each other\'s way', () => {
+  const ev = run((d) => {
+    d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-TIFFIN'), account_id: 'A-TIFFIN-B', parent_id: 'P-HARB', parent_name: 'Harborview Care Group (Parent Account)' });
+  });
+  assert.deepEqual(get(ev, 'parent|A-TIFFIN').action.alsoKept, ['A-TIFFIN-B']);
+  assert.deepEqual(get(ev, 'parent|A-TIFFIN-B').action.alsoKept, ['A-TIFFIN']);
+  assert.equal(get(run(), 'parent|A-TIFFIN').action.alsoKept, undefined, 'absent in the usual case');
+});
+
+test('a question is titled by what actually matches', () => {
+  const ev = run((d) => {
+    // Same name, another city, and the published phone: a question about the phone.
+    d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-OTHER'), account_id: 'A-BAT-FAR', name: 'Bellhaven of Batavia', billing_street: '5 Far Rd', billing_city: 'Dayton', billing_zip: '45400', phone: '(555) 010-0007', parent_id: 'P-BELL' });
+  });
+  const question = get(ev, 'possible_match|bellhaven-of-batavia|A-BAT-FAR');
+  assert.equal(question.title, 'Record with the published phone number');
+  assert.ok(!tones(question).some((line) => /only record under that parent at this address/.test(line)));
+});

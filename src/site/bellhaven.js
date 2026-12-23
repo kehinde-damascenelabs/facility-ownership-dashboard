@@ -39,7 +39,13 @@ export function parseDetailPage(html, slug) {
   const list = html.match(/<dl class="detail">([\s\S]*?)<\/dl>/)?.[1];
   if (!name || !list) throw new Error(`The page for "${slug}" was not recognised.`);
   const fields = {};
-  for (const m of list.matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)) fields[text(m[1]).toLowerCase()] = m[2];
+  for (const m of list.matchAll(/<dt\b[^>]*>([\s\S]*?)<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/g)) fields[text(m[1]).toLowerCase()] = m[2];
+  // Every label on the page must have been read with its value. A label that
+  // was skipped would otherwise look like a field the site does not publish.
+  const labels = (list.match(/<dt\b/g) ?? []).length;
+  if (labels !== Object.keys(fields).length) {
+    throw new Error(`The page for "${name}" has ${labels} labelled fields but ${Object.keys(fields).length} could be read. The page layout may have changed.`);
+  }
   // A label this tool does not know, on a page that also lacks a phone or an
   // administrator, may be that field under a new name. Reading it as "not
   // published" would hide a real difference, so the check stops instead.

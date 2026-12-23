@@ -49,8 +49,11 @@ async function main() {
       console.error('The simulated CRM has not been seeded yet. Run "npm run sim:seed" first.');
       return 1;
     }
+    // Decisions first: if the file is in use and cannot be moved, this stops
+    // here with the simulated CRM untouched, not half reset.
+    const aside = fs.existsSync(config.dbPath) ? setAside(config.dbPath, config.dataDir) : null;
     sim.reset();
-    if (fs.existsSync(config.dbPath)) console.log(`Decisions set aside as ${path.relative(process.cwd(), setAside(config.dbPath, config.dataDir))}.`);
+    if (aside) console.log(`Decisions set aside as ${path.relative(process.cwd(), aside)}.`);
     console.log(`Simulated CRM reset to its seeded copy (${sim.accounts.size} accounts, ${sim.contacts.size} contacts).`);
     return 0;
   }

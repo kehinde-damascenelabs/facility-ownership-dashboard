@@ -32,8 +32,13 @@ export async function request(url, { method = 'GET', headers = {}, body, timeout
     throw new Error(`${method} request not sent: the configured address is not a valid web address.`);
   }
   // What the other side says is shown, with the token and the host blanked out.
-  const clean = (text) => [...secrets.filter((s) => s && String(s).length >= 4), target.host]
-    .reduce((out, secret) => out.split(String(secret)).join('[hidden]'), String(text ?? '')).replace(/\s+/g, ' ').trim();
+  // The host is hidden with and without its port, in any letter case. The
+  // whole text is cleaned before it is shortened, so a value that straddles
+  // the cut cannot survive in part.
+  const hidden = [...secrets.filter(Boolean).map(String), target.host, target.hostname].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
+  const clean = (text) => hidden
+    .reduce((out, secret) => out.replace(new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '[hidden]'), String(text ?? ''))
+    .replace(/\s+/g, ' ').trim();
 
   const attempts = method === 'GET' ? retries + 1 : 1;
   let lastError;
@@ -47,7 +52,7 @@ export async function request(url, { method = 'GET', headers = {}, body, timeout
       });
       const text = await res.text();
       if (res.ok) return { status: res.status, text };
-      const error = new HttpError(`${method} ${target.pathname} answered ${res.status}: ${clean(text.slice(0, 300)).slice(0, 200)}`, res.status);
+      const error = new HttpError(`${method} ${target.pathname} answered ${res.status}: ${clean(text).slice(0, 200)}`, res.status);
       // 4xx answers will not improve on a retry, except "too many requests".
       if (res.status < 500 && res.status !== 429) throw Object.assign(error, { final: true });
       lastError = error;
