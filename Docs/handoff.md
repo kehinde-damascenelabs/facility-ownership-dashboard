@@ -64,24 +64,35 @@ The Operator menu lists All operators, each parent company in the CRM and No ope
 
 | Operator | Accounts | Findings to verify |
 | --- | --- | --- |
-| All operators | 115 | 70 |
-| Bellhaven Senior Living | 43 | 13 |
+| All operators | 115 | 50 |
+| Bellhaven Senior Living | 43 | 11 |
 | Cedar Trail Communities | 5 | 2 |
 | Harborview Care Group | 5 | 4 |
 | Juniper Point Healthcare | 30 | 15 |
 | Millstone Health Partners | 1 | 1 |
 | Stonebridge Eldercare | 25 | 9 |
-| No operator | 20 | 35 |
+| No operator | 20 | 16 |
 
 These are the counts before any decision. The rows add up to more than the total because an account can be under its CRM parent and under Bellhaven. All operators counts it once.
 
-**The 70 findings:** 49 active accounts with no contact, 19 with no parent, 1 inactive account with a balance (Harvest Hill Estates) and 1 shared email address.
+**The 50 findings:** 49 active accounts with no contact and 1 inactive account with a balance (Harvest Hill Estates).
 
-**Removed later the same day:** three rules that raised 17 more findings. An active contact on an inactive account (2) can be right, and a name alone is too weak to infer a care type (14) or a parent company (1). A fresh check on the full data gave the other 70 findings and all 59 website items unchanged.
+**Rules removed later the same day,** because each describes something that can be right as it is:
+
+| Rule | Findings it raised |
+| --- | --- |
+| No parent company recorded | 19 |
+| Name suggests a different care type | 14 |
+| Inactive account with an active contact | 2 |
+| Name suggests a different parent company | 1 |
+| Two contacts share one email address | 1 |
+| More than one active administrator | 0 before any decision, 4 in the saved review |
+
+The website comparisons were not changed. They still say when a listed facility has a different parent, or none.
 
 **Worth knowing**
 
-- In the saved review 4 accounts have two active administrators, because the published one was added beside the old one.
+- The saved review has 46 findings: 45 active accounts with no contact and Harvest Hill Estates.
 - An account a reviewer ruled out, such as Union Square, stays under Bellhaven with the label "Ruled out by reviewer".
 
 ## Dependent steps in the same submission, 24 December 2026

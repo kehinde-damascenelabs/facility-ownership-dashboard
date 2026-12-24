@@ -103,11 +103,9 @@ The queue has two types of work. **Source reconciliation** compares the website 
 | Finding | Priority | How far to trust it |
 | --- | --- | --- |
 | Inactive with an outstanding balance | High | Two records conflict. Billing has to confirm it |
-| Two active administrators | Medium | Two records conflict |
-| No parent company, or an active account with no contact | Medium if the account has revenue or a balance, otherwise low | A gap. A blank isn't an error by itself |
-| Two people sharing one email address | Low | It may be wrong for one of them |
+| Active account with no contact | Medium if the account has revenue or a balance, otherwise low | A gap. A blank isn't an error by itself |
 
-A facility's name alone never raises a finding, because names often outlive a change of service or owner. Neither does a contact on an inactive account, which can be right.
+I left out anything that can be right as it stands: a blank parent (the facility may be independent), several administrators, a shared email address, or a contact on an inactive account. A facility's name alone never raises a finding either, because names often outlive a change of service or owner.
 
 A question the website already raises isn't asked a second time here. The findings are worked out again at each check and never stored, so a rerun shows the same list.
 
