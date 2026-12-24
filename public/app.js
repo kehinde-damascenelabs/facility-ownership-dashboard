@@ -201,8 +201,12 @@ const agreementOfListing = (l) => {
   if (l.differences === null) return 'New account needed';
   return l.differences === 0 ? 'All fields agree' : `${plural(l.differences, 'field')} differ${l.differences === 1 ? 's' : ''}`;
 };
-// Counted from the comparison itself, so the number is what Compare will show.
-const recordsCompared = (l) => plural(S.comparisons[l.id]?.records.length ?? 0, 'record');
+// The records Compare will show beyond the first. Counted from the comparison
+// itself, confirmed or not, so it says nothing about which of them match.
+const additionalRecords = (l) => {
+  const extra = (S.comparisons[l.id]?.records.length ?? 0) - 1;
+  return extra > 0 ? plural(extra, 'additional record') : '—';
+};
 const toneOfAgreement = (text) => (text === 'All fields agree' ? 'ok' : text === '—' ? 'muted' : 'warn');
 const reviewOf = (row, related) => (related ? REVIEW[row.review] : ['—', 'muted']);
 
@@ -238,7 +242,7 @@ function listingsTab() {
     { key: 'foundOn', label: 'Found on', filter: true, text: (l) => l.foundOn },
     { key: 'link', label: 'CRM link', filter: true, text: (l) => LISTING_LINK[l.link][0], html: (l) => badge(LISTING_LINK[l.link]) + (l.accountNames.length ? `<div class="sub">${h(l.accountNames.join('; '))}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfListing, html: (l) => badge([agreementOfListing(l), toneOfAgreement(agreementOfListing(l))]) },
-    { key: 'compared', label: 'CRM records compared', text: recordsCompared, tip: 'Counts the CRM records shown in Compare, including any unconfirmed candidates.' },
+    { key: 'additional', label: 'Additional CRM records', text: additionalRecords, tip: 'Counts CRM records beyond the first in Compare. A dash means there are no additional records.' },
     { key: 'review', label: 'Review', filter: true, text: (l) => REVIEW[l.review][0], html: (l) => badge(REVIEW[l.review]) },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
