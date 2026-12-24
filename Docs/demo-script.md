@@ -29,7 +29,7 @@ npm run sim:reset
 
 Keep the terminal and the `.env` file off screen. The token must not appear in the recording.
 
-Open http://127.0.0.1:4320. The header should read "No check has run yet. Press Run Check." Beside "Simulated CRM" it shows when the local copy was taken from the real CRM.
+Open http://127.0.0.1:4320. The header should read "No check has run yet. Press Run Check."
 
 If a command stops with "Setup problem", it names the setting in `.env` that is missing or still holds the example value.
 

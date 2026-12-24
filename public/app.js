@@ -187,7 +187,7 @@ function renderHeader() {
   const mode = $('#mode');
   mode.className = `mode ${S.mode.key}`;
   mode.title = S.mode.detail;
-  mode.innerHTML = h(S.mode.label) + (S.review.rehearsal ? ' · <b>rehearsal</b>' : '') + (S.simulator ? `${S.simulator.seededAt ? `<span class="seeded" title="When the local copy was taken from the real CRM. Changes made in the real CRM since then are not in it.">copied ${h(when(S.simulator.seededAt))}</span>` : ''}<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
+  mode.innerHTML = h(S.mode.label) + (S.review.rehearsal ? ' · <b>rehearsal</b>' : '');
 
   renderRunStatus();
   $('#runBtn').disabled = ui.running || !!ui.switching;
