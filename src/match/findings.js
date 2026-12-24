@@ -696,10 +696,15 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     });
   });
 
-  // 6. Accounts already marked as duplicates: contacts left behind on them.
+  // 6. Accounts that an earlier correction already settled. Each points to
+  // another account, and which field it points through says what it is:
+  // duplicate_of_account marks a duplicate of the account that was kept, and
+  // chow_current_account marks an earlier account retained for billing whose
+  // current account is under the new operator. A record with both set is shown
+  // as a duplicate, because that is the one that takes it out of use.
   for (const a of facilities.filter((x) => x.duplicate_of_account)) {
     const survivor = byId.get(a.duplicate_of_account);
-    accountInfo.set(a.account_id, { link: 'superseded', role: 'marked duplicate', pointsTo: a.duplicate_of_account, pointsToName: survivor?.name ?? '(unknown account)' });
+    accountInfo.set(a.account_id, { link: 'duplicate', role: 'marked duplicate', pointsTo: a.duplicate_of_account, pointsToName: survivor?.name ?? '(unknown account)' });
     if (!survivor) continue;
     const home = accountInfo.get(survivor.account_id);
     // Only this operator's records: another operator's duplicates are not this review's business.
@@ -722,7 +727,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     }
   }
   for (const a of facilities.filter((x) => x.chow_current_account && !x.duplicate_of_account)) {
-    accountInfo.set(a.account_id, { link: 'superseded', role: 'kept for billing', pointsTo: a.chow_current_account, pointsToName: byId.get(a.chow_current_account)?.name ?? '(unknown account)' });
+    accountInfo.set(a.account_id, { link: 'legacy', role: 'kept for billing', pointsTo: a.chow_current_account, pointsToName: byId.get(a.chow_current_account)?.name ?? '(unknown account)' });
   }
 
   // 7. Under the operator in the CRM, absent from its website.

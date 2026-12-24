@@ -337,7 +337,7 @@ test('contacts left on another operator\'s duplicate are not this review\'s busi
     d.contacts.push({ contact_id: 'C-OTHER-DUP', account_id: 'A-OTHER-DUP', name: 'Not Ours', title: 'Administrator', email: '', phone: '', is_active: true });
   });
   assert.ok(!get(ev, 'contact_move|C-OTHER-DUP'));
-  assert.equal(ev.accounts.find((a) => a.account_id === 'A-OTHER-DUP').link, 'superseded');
+  assert.equal(ev.accounts.find((a) => a.account_id === 'A-OTHER-DUP').link, 'duplicate');
 });
 
 test('a listed community whose record is not Active gets a status item, and the tool\'s own flag is offered back', () => {
@@ -599,4 +599,54 @@ test('a possible match is filed in the Review Queue under the same label as its 
   for (const item of [...ev.items, ...before.items, ...bothAnswered.items].filter((i) => i.kind === 'possible_match')) {
     assert.ok(['unconfirmed', 'unverified'].includes(item.match.kind), item.key);
   }
+});
+
+// ---- earlier records that point to another account ----
+
+test('the CRM field an earlier record points through decides its label: legacy account or duplicate', () => {
+  const ev = run((d) => {
+    const base = d.accounts.find((a) => a.account_id === 'A-OTHER');
+    // Kept for billing after a change of operator: points to the current account.
+    d.accounts.push({ ...base, account_id: 'A-OLD-OP', name: 'Old Operator Home', chow_current_account: 'A-OTHER' });
+    // Marked as a duplicate: points to the account that was kept.
+    d.accounts.push({ ...base, account_id: 'A-COPY', name: 'Other Home (copy)', duplicate_of_account: 'A-OTHER', status: 'Inactive' });
+    // Both fields set, pointing to different accounts.
+    d.accounts.push({ ...base, account_id: 'A-BOTH', name: 'Other Home (both)', chow_current_account: 'A-OLD-OP', duplicate_of_account: 'A-OTHER', status: 'Inactive' });
+  });
+  const kept = account(ev, 'A-OTHER');
+
+  const legacy = account(ev, 'A-OLD-OP');
+  assert.equal(legacy.link, 'legacy');
+  assert.equal(legacy.pointsTo, 'A-OTHER', 'the destination is the account named in chow_current_account');
+  assert.equal(legacy.pointsToName, kept.name);
+
+  const duplicate = account(ev, 'A-COPY');
+  assert.equal(duplicate.link, 'duplicate');
+  assert.equal(duplicate.pointsTo, 'A-OTHER', 'the destination is the account named in duplicate_of_account');
+  assert.equal(duplicate.pointsToName, kept.name);
+
+  // A record with both is a duplicate, and its destination is the account that was kept.
+  const both = account(ev, 'A-BOTH');
+  assert.equal(both.link, 'duplicate');
+  assert.equal(both.pointsTo, 'A-OTHER');
+
+  // The account they point to is not relabelled by being pointed at, and the old label is gone.
+  assert.equal(kept.link, 'unrelated');
+  assert.ok(!ev.accounts.some((a) => a.link === 'superseded'));
+});
+
+test('a second linked record is not labelled a duplicate until the CRM marks it as one', () => {
+  // Owosso has two records that both match the listing. Neither is marked yet.
+  const before = run();
+  assert.equal(account(before, 'A-OWO-1').link, 'linked');
+  assert.equal(account(before, 'A-OWO-2').link, 'linked');
+  const extra = [account(before, 'A-OWO-1'), account(before, 'A-OWO-2')].find((a) => a.role === 'duplicate');
+  assert.ok(extra, 'one of the two is the record proposed as a duplicate');
+  const keep = extra.account_id === 'A-OWO-1' ? 'A-OWO-2' : 'A-OWO-1';
+
+  // Mark it the way an approved duplicate decision does.
+  const after = run((d) => Object.assign(d.accounts.find((a) => a.account_id === extra.account_id), { duplicate_of_account: keep, status: 'Inactive' }));
+  assert.equal(account(after, extra.account_id).link, 'duplicate');
+  assert.equal(account(after, extra.account_id).pointsTo, keep);
+  assert.equal(account(after, keep).link, 'linked', 'the account that was kept stays linked to the listing');
 });

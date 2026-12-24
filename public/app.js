@@ -6,18 +6,51 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const h = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
-const badge = ([label, tone]) => `<span class="badge ${tone}">${h(label)}</span>`;
+// A status badge that carries an explanation can take keyboard focus, so the
+// explanation is reachable without a mouse. The text itself is shown by the
+// one #tip element further down, on hover and on focus.
+const badge = ([label, tone, tip]) => (tip
+  ? `<span class="badge ${tone}" tabindex="0" data-tip="${h(tip)}" aria-describedby="tip">${h(label)}</span>`
+  : `<span class="badge ${tone}">${h(label)}</span>`);
 
-// Two labels for a record that shares details with a listing without being
-// proven to be it. Which one depends on whether that listing already has a
-// confirmed CRM account. Neither says the record is the same facility.
+// Website link statuses: the label, its colour, and the explanation shown on
+// hover and on keyboard focus.
+// - Two labels cover a record that shares details with a listing without
+//   being proven to be it. Which one depends on whether that listing already
+//   has a confirmed CRM account. Neither says the record is the same facility.
+// - Two labels cover an earlier record that points to another account. Which
+//   one depends on the CRM field it points through: chow_current_account for a
+//   legacy account kept for billing, duplicate_of_account for a duplicate.
 const ACCOUNT_LINK = {
-  linked: ['Linked to a listing', 'ok'], unconfirmed: ['Unconfirmed match', 'warn'], unverified: ['Relationship unverified', 'warn'], not_listed: ['Not on website', 'bad'],
-  successor: ['Possible new operator', 'warn'], superseded: ['Superseded', 'muted'], ruled_out: ['Ruled out by reviewer', 'muted'], unrelated: ['Not related', 'muted'],
+  linked: ['Linked to a listing', 'ok', 'This CRM account was matched to a website listing for the same facility. Individual fields may still differ.'],
+  unconfirmed: ['Unconfirmed match', 'warn', 'This account is a candidate for a listing that has no confirmed CRM match.'],
+  unverified: ['Relationship unverified', 'warn', 'This listing already has a confirmed CRM match. This account shares details with it, and its relationship is still unverified.'],
+  not_listed: ['Not on website', 'bad', "This account is filed under the operator in the CRM, but no listing on the operator's website matches it."],
+  successor: ['Possible new operator', 'warn', 'This account is at the same address as one filed under the operator that is not on its website. It may be the same facility under a new operator.'],
+  legacy: ['Legacy account', 'muted', 'Kept for billing history and outstanding balances. The linked account reflects the current operator.'],
+  duplicate: ['Duplicate', 'muted', 'Marked as a duplicate. The linked account is the one kept for current use.'],
+  ruled_out: ['Ruled out by reviewer', 'muted', 'A reviewer decided this account is a different facility from the listing it shares details with.'],
+  unrelated: ['Not related', 'muted', "Nothing ties this account to a facility on the operator's website."],
 };
-const LISTING_LINK = { linked: ['Linked to an account', 'ok'], unconfirmed: ['Unconfirmed match', 'warn'], missing: ['Missing from CRM', 'bad'] };
-// How a record is labelled inside a listing's comparison. The same words as the Website link column.
-const RECORD_ROLE = { linked: ACCOUNT_LINK.linked, 'unconfirmed match': ACCOUNT_LINK.unconfirmed, 'relationship unverified': ACCOUNT_LINK.unverified };
+// The same idea from the website's side, for the CRM link column on Source Listings.
+const LISTING_LINK = {
+  linked: ['Linked to an account', 'ok', 'This website listing was matched to a CRM account for the same facility. Individual fields may still differ.'],
+  unconfirmed: ['Unconfirmed match', 'warn', 'Some CRM accounts share details with this listing, but none is confirmed as its account.'],
+  missing: ['Missing from CRM', 'bad', 'No CRM account matches this website listing.'],
+};
+// How a record is labelled inside a listing's comparison: its Website link
+// status, in the same words as the column, and what its role there adds. A
+// second linked record is not called "Duplicate" until the CRM marks it as one.
+const RECORD_ROLE = {
+  linked: [ACCOUNT_LINK.linked, ''],
+  'kept for billing': [ACCOUNT_LINK.linked, 'Kept for billing: it has revenue history and an unpaid balance'],
+  duplicate: [ACCOUNT_LINK.linked, 'Possible duplicate: a second record for this listing, not yet marked'],
+  'ruled out': [ACCOUNT_LINK.ruled_out, ''],
+  'unconfirmed match': [ACCOUNT_LINK.unconfirmed, ''], 'relationship unverified': [ACCOUNT_LINK.unverified, ''],
+};
+const roleOf = (record) => RECORD_ROLE[record.role] ?? [[record.role, 'muted'], ''];
+// Where a legacy account or a duplicate points: the account now in use.
+const TARGET_LABEL = { legacy: 'Current account', duplicate: 'Kept account' };
 const REVIEW = {
   needs_decision: ['Needs decision', 'warn'], unresolved: ['Unresolved', 'info'], waiting: ['Waiting', 'muted'],
   reconciled: ['Reconciled', 'ok'], no_items: ['Nothing to review', 'muted'],
@@ -154,7 +187,7 @@ function renderTable({ id, columns, rows, rowId, lede }) {
 
 const agreementOfAccount = (a) => {
   if (a.link !== 'linked') return '—';
-  if (a.role === 'duplicate') return 'Duplicate record';
+  if (a.role === 'duplicate') return 'Possible duplicate';
   if (a.role === 'kept for billing') return 'Kept for billing';
   return a.differences === 0 ? 'All fields agree' : `${plural(a.differences, 'field')} differ${a.differences === 1 ? 's' : ''}`;
 };
@@ -173,18 +206,18 @@ function accountsTab() {
     { key: 'parent', label: 'Parent in CRM', filter: true, text: (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)' },
     { key: 'state', label: 'State', filter: true, text: (a) => a.billing_state || '—' },
     { key: 'status', label: 'CRM status', filter: true, text: (a) => a.status },
-    { key: 'link', label: 'Website link', filter: true, text: (a) => ACCOUNT_LINK[a.link][0], html: (a) => badge(ACCOUNT_LINK[a.link]) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">→ ${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
+    { key: 'link', label: 'Website link', filter: true, text: (a) => ACCOUNT_LINK[a.link][0], html: (a) => badge(ACCOUNT_LINK[a.link]) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">${TARGET_LABEL[a.link] ? `${TARGET_LABEL[a.link]}: ` : '→ '}${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) },
     { key: 'review', label: 'Review', filter: true, text: (a) => reviewOf(a, a.link !== 'unrelated')[0], html: (a) => badge(reviewOf(a, a.link !== 'unrelated')) },
     { key: 'billing', label: 'Billing', filter: true, text: (a) => (a.billingHold ? 'Revenue + unpaid balance' : '—') },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
-  const order = { linked: 0, unconfirmed: 1, unverified: 2, not_listed: 3, successor: 4, superseded: 5, ruled_out: 6, unrelated: 7 };
+  const order = { linked: 0, unconfirmed: 1, unverified: 2, not_listed: 3, successor: 4, legacy: 5, duplicate: 6, ruled_out: 7, unrelated: 8 };
   const rows = [...S.accounts].sort((a, b) => order[a.link] - order[b.link] || a.name.localeCompare(b.name));
   const c = S.counts;
   return renderTable({
     id: 'accounts', columns, rows, rowId: (a) => a.account_id,
-    lede: `Every facility account in the CRM (${c.facilityAccounts}; the ${c.parentAccounts} parent-company accounts are left out). <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one.`,
+    lede: `Every facility account in the CRM (${c.facilityAccounts}; the ${c.parentAccounts} parent-company accounts are left out). <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
   });
 }
 
@@ -386,7 +419,7 @@ function drawerHtml() {
     const labels = { name: 'Name', parent: 'Parent company', address: 'Address', phone: 'Phone', administrator: 'Administrator', care: 'Care type' };
     const site = { name: listing.name, parent: S.operator.name, address: `${listing.street}, ${listing.city}, ${listing.state} ${listing.zip}`, phone: listing.phone || '(not published)', administrator: listing.administrator || '(not published)', care: listing.care.join('; ') };
     const opened = kind === 'accounts' ? id : null;
-    const head = `<tr><th>Field</th><th>Website<small>${h(listing.foundOn)} · ${h(listing.path)}</small></th>${records.map((r) => `<th${r.account.account_id === opened ? ' class="opened"' : ''}>${h(r.account.name)} ${badge(RECORD_ROLE[r.role] ?? [r.role, 'muted'])}${r.match ? `<small class="reason">${h(r.match.reason)}</small>` : ''}${recordFacts(r.account, r.contacts)}</th>`).join('')}</tr>`;
+    const head = `<tr><th>Field</th><th>Website<small>${h(listing.foundOn)} · ${h(listing.path)}</small></th>${records.map((r) => `<th${r.account.account_id === opened ? ' class="opened"' : ''}>${h(r.account.name)} ${badge(roleOf(r)[0])}${roleOf(r)[1] ? `<small>${h(roleOf(r)[1])}</small>` : ''}${r.match ? `<small class="reason">${h(r.match.reason)}</small>` : ''}${recordFacts(r.account, r.contacts)}</th>`).join('')}</tr>`;
     // Why each flagged record is flagged: the label, what it means, and the record's own reason.
     const flagged = ['unconfirmed', 'unverified'].map((status) => {
       const list = records.filter((r) => r.match?.kind === status).sort((a, b) => (b.account.account_id === opened) - (a.account.account_id === opened));
@@ -410,10 +443,13 @@ function drawerHtml() {
     const facilityKey = account.facilityKey ?? `account:${account.account_id}`;
     const neighbours = S.accounts.filter((a) => a.account_id !== account.account_id && a.billing_street && a.billing_zip === account.billing_zip
       && a.billing_street.toLowerCase().split(' ')[0] === account.billing_street.toLowerCase().split(' ')[0]);
-    const columns = [account, ...neighbours];
+    // A legacy account or a duplicate points to the account now in use. That
+    // account is always shown next to it, whether or not the addresses match.
+    const target = account.pointsTo ? S.accounts.find((a) => a.account_id === account.pointsTo) ?? null : null;
+    const columns = [account, ...(target ? [target] : []), ...neighbours.filter((a) => a !== target)];
     const rows = [['Name', (a) => a.name], ['Parent company', (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)'], ['Address', (a) => `${a.billing_street}, ${a.billing_city}, ${a.billing_state} ${a.billing_zip}`], ['Phone', (a) => a.phone], ['Care type', (a) => a.care_type], ['CRM status', (a) => a.status], ['Contacts', (a) => String(a.contactCount)]];
-    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(ACCOUNT_LINK[account.link])} ${account.link === 'unrelated' ? `Nothing ties this record to a community on ${h(S.operator.name)}'s website.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
-      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a, i) => `<th>${h(a.name)} ${i ? badge(['same street number and ZIP', 'warn']) : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
+    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(ACCOUNT_LINK[account.link])} ${account.link === 'unrelated' ? `Nothing ties this record to a community on ${h(S.operator.name)}'s website.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.link === 'legacy' ? `Kept for billing. The current account is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through chow_current_account.` : account.link === 'duplicate' ? `Marked as a duplicate. The account that was kept is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through duplicate_of_account.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
+      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a) => `<th${a === account ? ' class="opened"' : ''}>${h(a.name)} ${a === account ? badge(ACCOUNT_LINK[a.link]) : ''}${a === target ? ` ${badge([TARGET_LABEL[account.link] ?? 'Linked account', 'ok'])}` : ''}${neighbours.includes(a) ? ` ${badge(['same street number and ZIP', 'warn'])}` : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(([label, get]) => `<tr><td>${label}</td>${columns.map((a) => `<td>${h(get(a))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       ${items(facilityKey)}`;
   }
@@ -423,6 +459,7 @@ function drawerHtml() {
 // ---------- drawing ----------
 
 function render() {
+  hideTip();
   const active = document.activeElement;
   const focus = active && active.id ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
   renderHeader();
@@ -572,9 +609,57 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  // Escape puts an open explanation away first, and only then closes the panel.
+  if (event.key === 'Escape' && tipFor) { hideTip(); return; }
   if (event.key === 'Escape' && ui.drawer) { ui.drawer = null; render(); }
   if (event.key === 'Enter' && event.target.matches?.('tr.clickable')) event.target.click();
 });
+
+// ---------- explanations on status badges ----------
+// One floating box, placed next to whichever badge the pointer is over or the
+// keyboard focus is on. It is positioned against the window, so a table or a
+// panel that scrolls cannot cut it off.
+const tipBox = document.createElement('div');
+tipBox.id = 'tip';
+tipBox.className = 'tip';
+tipBox.setAttribute('role', 'tooltip');
+tipBox.hidden = true;
+document.body.append(tipBox);
+const hasTip = (el) => (el instanceof Element ? el.closest('[data-tip]') : null);
+
+let tipFor = null;
+function showTip(el) {
+  tipFor = el;
+  const at = el.getBoundingClientRect();
+  // A badge that has scrolled out of the window keeps its explanation ready for when it comes back.
+  const inWindow = at.bottom > 0 && at.top < window.innerHeight && at.right > 0 && at.left < window.innerWidth;
+  tipBox.textContent = el.dataset.tip;
+  tipBox.hidden = !inWindow;
+  if (!inWindow) return;
+  const gap = 6;
+  const edge = 8;
+  const left = Math.max(edge, Math.min(at.left, window.innerWidth - tipBox.offsetWidth - edge));
+  // Above the badge when there is room, so it does not cover the line under
+  // the badge that names the account the record points to.
+  const above = at.top - gap - tipBox.offsetHeight >= edge;
+  tipBox.style.left = `${Math.round(left)}px`;
+  tipBox.style.top = `${Math.round(above ? at.top - gap - tipBox.offsetHeight : Math.min(at.bottom + gap, window.innerHeight - edge - tipBox.offsetHeight))}px`;
+}
+function hideTip() { tipFor = null; tipBox.hidden = true; }
+// Tabbing to a badge can scroll the page. The box follows its badge instead of disappearing.
+const followTip = () => { if (tipFor?.isConnected) showTip(tipFor); else hideTip(); };
+
+document.addEventListener('mouseover', (event) => { const el = hasTip(event.target); if (el) showTip(el); });
+document.addEventListener('mouseout', (event) => {
+  if (!hasTip(event.target) || hasTip(event.relatedTarget) === hasTip(event.target)) return;
+  // Leaving one badge with the pointer goes back to the one the keyboard is on, if any.
+  const focused = hasTip(document.activeElement);
+  if (focused) showTip(focused); else hideTip();
+});
+document.addEventListener('focusin', (event) => { const el = hasTip(event.target); if (el) showTip(el); });
+document.addEventListener('focusout', (event) => { if (hasTip(event.target)) hideTip(); });
+window.addEventListener('scroll', followTip, true);
+window.addEventListener('resize', followTip);
 
 $('#drawerBackdrop').addEventListener('click', () => { ui.drawer = null; render(); });
 $('#runBtn').addEventListener('click', runCheck);

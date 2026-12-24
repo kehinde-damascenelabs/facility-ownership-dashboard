@@ -95,6 +95,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .badge.info { background: var(--info-bg); color: var(--info); }
 .badge.muted { background: var(--mute-bg); color: var(--muted); }
 
+/* A status badge that explains itself, and the one floating box that shows the explanation. */
+.badge[data-tip] { cursor: help; }
+.tip { position: fixed; z-index: 50; max-width: 300px; padding: 7px 10px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.4; box-shadow: 0 6px 18px var(--shadow); pointer-events: none; }
+.tip[hidden] { display: none; }
+
 .pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .pill { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 13px; font-weight: 600; color: var(--muted); }
 .pill b { color: var(--ink); margin-left: 4px; }

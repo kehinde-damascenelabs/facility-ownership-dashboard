@@ -45,6 +45,9 @@ test('ownership change with billing: creates the new account and links the old o
   assert.equal(find(state, 'parent|A-TIFFIN'), undefined);
   assert.equal(find(state, `administrator|${fresh.account_id}`).status, 'open');
   assert.equal(state.accounts.find((a) => a.account_id === 'A-TIFFIN').role, 'kept for billing');
+  // Once it points to the new account it is shown as a legacy account, with the new account as its destination.
+  assert.equal(state.accounts.find((a) => a.account_id === 'A-TIFFIN').link, 'legacy');
+  assert.equal(state.accounts.find((a) => a.account_id === 'A-TIFFIN').pointsTo, fresh.account_id);
   assert.ok(!state.items.some((i) => i.kind === 'duplicate' && i.facilityKey === 'bellhaven-of-tiffin'), 'the kept account is never proposed as a duplicate');
 });
 
