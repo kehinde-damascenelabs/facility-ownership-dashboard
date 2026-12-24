@@ -41,10 +41,33 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: group review decisions by CRM account (after the progress bar commit) | All items, History and a new Applied to CRM view have one expandable row per account ID; findings with no account stay under their listing. Applied to CRM shows each change before and after with its read-back. Filters apply to items before grouping. Display only: matching and saved decisions are unchanged |
 | feat: group Approved by account (after the account grouping commit) | The separate Applied to CRM view is gone. Approved has one row per account with Status and Decision columns; Applied to CRM is one of its statuses, filterable. Display only |
 | feat: add Reset review and Return to saved review (after the Approved grouping commit) | Simulator only. A rehearsal is a second copy of the simulated CRM and an empty decision database in `data/simulator/rehearsals/`; the saved review is only read. The dashboard starts on the saved review. A page drawn for one review cannot record in another |
+| fix: show the Approved badge beside each CRM outcome in the grouped view | The green Approved badge and the outcome, on account rows and on each approval. A row with both outcomes shows one line each |
+| fix: remove the CRM browser link and copy time from the header | The mode label stays |
+| docs: rewrite the README for the evaluator, with two simulator screenshots | First-person rewrite, checked against the Humanizer skill's patterns |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
 **The history was rebuilt once before anything was pushed.** The first test data had copied a few real values from the CRM and the website: seven street addresses, one person's name and six billing amounts. It also reused real street names with the house number changed. I replaced all of them with invented values in every commit, dropped the commit whose only job had been to replace some of them later, and checked the result three ways: the tests give the same pass list on each rebuilt commit as on the original, the files outside `test/` are byte-for-byte the same, and a search of the rebuilt history for the 701 real values finds only the three code numbers named under "Search result" below. The old commits were never pushed. They still exist in this computer's local git storage until git clears them out on its own schedule.
+
+## Overnight pass, 24 December 2026
+
+**Passed**
+
+- Approved view: all 57 approvals on 34 accounts carry the right badge and outcome, including 17 accounts with one approval and 4 with both outcomes.
+- Header: the CRM browser link and the copy time are gone; "Simulated CRM" stays.
+- Both screenshots are in `Docs/screenshots/`, taken from a rehearsal. They show no street address, phone number, person, record ID or amount, because the list is filtered to name and parent-company findings. The saved review was restored afterwards.
+- README: the commands `npm test`, `npm run check` and `npm run sim:reset` were run. The last two ran on a throwaway copy.
+- No create, update or delete was sent to the live CRM.
+
+**Needs you**
+
+1. Repository link, recording link and time spent in `README.md`.
+2. Your review of the decisions in [decision-log.md](decision-log.md), especially Erie, Willow Creek and Union Square.
+3. One or two sentences on what you checked yourself.
+4. Whether to apply corrections to the live CRM. The README says nothing has been written; change that if you do.
+5. A read of the README in your own voice. It says you ran the project twice and worked through the first run in phases; correct that if it is not how you would put it.
+
+The Humanizer skill is installed for Codex, not for this app, so its instructions were read and followed by hand.
 
 ## Run counts (check of 23 December 2026)
 
