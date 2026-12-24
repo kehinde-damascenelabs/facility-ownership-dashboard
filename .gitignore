@@ -3,11 +3,16 @@
 .env.*
 !.env.example
 
-# Local data (CRM snapshot and review decisions)
+# Local data (CRM snapshot and review decisions). The folder is ignored as a
+# whole; the patterns below also cover a data folder with another name (DATA_DIR).
+data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
-data/
+crm-simulator.json
+crm-simulator.json.tmp
 
 # Personal preparation notes and local tooling
 Assessment Rubric.md
