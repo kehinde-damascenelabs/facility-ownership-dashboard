@@ -163,7 +163,8 @@ async function switchReview(to) {
     const out = await api(`/api/review/${to}`, {});
     adopt(out.state);
     if (to === 'reset') ui.tab = 'queue';
-    toast(to === 'reset' ? `Rehearsal ready: ${openSummary()}.` : 'Back on your saved review.');
+    // A clean queue is its own sign that the reset worked.
+    if (to === 'return') toast('Back on your saved review.');
   } catch (error) {
     toast(error instanceof TypeError ? 'The dashboard server did not answer. Check that it is running.' : error.message, 'bad');
   }
@@ -215,12 +216,12 @@ function lastResult() {
   if (run.status === 'failed') {
     return { failed: true, html: `<b>Check failed</b> ${h(when(run.finished_at))}: ${h(run.error)} Nothing was changed.${good ? ` Showing the check of ${h(when(good.finished_at))}.` : ''}` };
   }
+  // A rehearsal that was just prepared says nothing until a check is run in it.
+  if (run.status === 'ok' && run.trigger === 'reset') return { html: '' };
   if (run.status === 'ok' && run.summary) {
     const s = run.summary;
     const site = s.site ?? {};
-    const lead = run.trigger === 'reset'
-      ? `<b>Rehearsal prepared</b> ${h(when(run.finished_at))} from the website as your saved review last read it`
-      : `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)})`;
+    const lead = `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)})`;
     const toVerify = `${plural(auditHere().length, 'CRM data quality finding')} to verify`;
     // The website belongs to one operator, so its figures are not shown for the others.
     if (!scope().source) return { html: `${lead} · ${s.facilityAccounts} facility accounts read · <b>${h(scope().name)}: ${facilities(scope().accounts)}, ${toVerify}</b> · No source connected` };
@@ -236,7 +237,7 @@ let drawnStatus = null;
 function renderRunStatus() {
   const last = lastResult();
   const html = ui.running
-    ? `<span class="checking"><span class="progress" aria-hidden="true"><i></i></span>Checking the website and the CRM…</span>${S.latestRun ? `<div class="previous">${last.html}</div>` : ''}`
+    ? `<span class="checking"><span class="progress" aria-hidden="true"><i></i></span>Checking the website and the CRM…</span>${S.latestRun && last.html ? `<div class="previous">${last.html}</div>` : ''}`
     : ui.runError ? `<b>The check did not return a result.</b> ${h(ui.runError)}` : last.html;
   const el = $('#runResult');
   el.className = !ui.running && (ui.runError || last.failed) ? 'run-result failed' : 'run-result';
@@ -245,11 +246,15 @@ function renderRunStatus() {
 
 function renderHeader() {
   $('#operator').innerHTML = S.operators.map((o) => `<option value="${h(o.key)}"${o.key === scope().key ? ' selected' : ''}>${h(o.name)}${S.hasSnapshot ? ` (${o.accounts})` : ''}</option>`).join('');
-  $('#source').innerHTML = !scope().source ? badge(NO_SOURCE) : everyone() ? `Source: ${h(S.operator.name)} website only` : 'Source: website connected';
+  // Shown only when it limits what is on screen: no website, or one operator's website.
+  $('#source').innerHTML = !scope().source ? badge(NO_SOURCE) : everyone() ? `Source: ${h(S.operator.name)} website only` : '';
+  $('#source').hidden = !!scope().source && !everyone();
   const mode = $('#mode');
   mode.className = `mode ${S.mode.key}`;
   mode.title = S.mode.detail;
-  mode.innerHTML = h(S.mode.label) + (S.review.rehearsal ? ' · <b>rehearsal</b>' : '');
+  mode.textContent = S.mode.label;
+  // A rehearsal only exists on the simulated CRM. A live CRM is always labelled.
+  mode.hidden = S.review.rehearsal;
 
   renderRunStatus();
   $('#runBtn').disabled = ui.running || !!ui.switching;
@@ -257,7 +262,7 @@ function renderHeader() {
   reset.hidden = !S.review.canReset;
   reset.disabled = $('#returnBtn').disabled = ui.running || !!ui.switching || !!ui.busy.size;
   reset.textContent = ui.switching === 'reset' ? 'Preparing…' : ui.confirmReset ? 'Confirm: discard rehearsal' : 'Reset review';
-  $('#rehearsal').hidden = !S.review.rehearsal;
+  $('#returnBtn').hidden = !S.review.rehearsal;
   document.title = S.review.rehearsal ? 'Rehearsal · Facility ownership review' : 'Facility ownership review';
   $('#runBtn').textContent = ui.running ? 'Checking…' : 'Run Check';
 
