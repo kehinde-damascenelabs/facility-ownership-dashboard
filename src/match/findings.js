@@ -556,10 +556,13 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     // 4. Candidates: the reviewer is asked, nothing is proposed for the CRM.
     for (const r of candidates) {
       const a = r.a;
-      if (r.strength === 'candidate') {
-        const match = matchStatus(r, anchor);
-        note(a.account_id, { link: match.kind, role: match.role, listingId: listing.id, listingName: listing.name, match });
-      }
+      // Which of the two questions this record raises. While it is still a
+      // candidate, this is the status the CRM Accounts tab shows for it. Once
+      // the reviewer has ruled, it is the question that was put to them, so
+      // the item keeps its type in the Review Queue. A record is never its
+      // own confirmed account, hence the "other than this one".
+      const match = matchStatus(r, [primary, ...held].find((x) => x && x !== r) ?? null);
+      if (r.strength === 'candidate') note(a.account_id, { link: match.kind, role: match.role, listingId: listing.id, listingName: listing.name, match });
       if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name, shared: sharedWith(r), ruledOutReason: r.ruledOut.reason });
       const people = contactsOf(a.account_id);
       // A sentence about the record's current parent is only context when that parent is another operator.
@@ -595,6 +598,10 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         ...facility, accountId: a.account_id, accountName: a.name, basis: null,
         key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: 'none',
         title,
+        // Display only, and deliberately not part of `material` below: the
+        // label can change (another record gets confirmed) without the
+        // question changing, so an answer already given still stands.
+        match, matchOpen: r.strength === 'candidate',
         crmValue: `${a.name} · ${accountAddress(a)}`, siteValue: `${listing.name} · ${listingAddress(listing)}`,
         // A ruling on who this record is survives the corrections it unlocks:
         // it is tied to the listing, the record and the published location.

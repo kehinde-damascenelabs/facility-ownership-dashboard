@@ -108,6 +108,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .item { padding: 12px 14px; border-bottom: 1px solid var(--line-soft); display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; }
 .item:last-child { border-bottom: 0; }
 .item h4 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.status-line { margin: 0 0 8px; }
+.status-line b { color: var(--ink); font-weight: 600; }
 .values { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 8px; }
 .value { border: 1px solid var(--line-soft); border-radius: 6px; padding: 6px 9px; background: var(--raised); overflow-wrap: anywhere; }
 .value small { display: block; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }

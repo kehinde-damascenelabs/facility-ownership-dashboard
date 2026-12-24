@@ -31,7 +31,11 @@ const KIND = {
   parent: 'Parent company', duplicate: 'Duplicate', create_account: 'Missing account', name: 'Name', address: 'Address', phone: 'Phone',
   administrator: 'Administrator', care: 'Care type', status: 'CRM status', contact_move: 'Contact', possible_match: 'Possible match',
   not_listed: 'Not on website', possible_successor: 'Possible new operator',
+  unconfirmed: ACCOUNT_LINK.unconfirmed[0], unverified: ACCOUNT_LINK.unverified[0],
 };
+// A possible match is filed in the Review Queue under the same two labels as
+// the Website link column, so the Type filter splits it the same way.
+const typeOf = (item) => (item.kind === 'possible_match' && item.match ? item.match.kind : item.kind);
 const RESULT = { agree: 'Agrees', differ: 'Differs', partial: 'Partly agrees', kept: 'Differs, kept on purpose', uncertain: 'Uncertain', na: 'Not published' };
 
 let S = null;
@@ -263,6 +267,7 @@ function itemHtml(item) {
   return `<div class="item" data-item="${h(item.key)}">
     <div>
       <h4>${h(item.title)} ${badge(STANCE[item.stance])}${item.accountName && item.accountName !== item.facilityName ? `<span class="sub">on ${h(item.accountName)}</span>` : ''}</h4>
+      ${item.matchOpen && item.match ? `<div class="sub status-line">${badge(ACCOUNT_LINK[item.match.kind])} <b>${h(item.match.reason)}.</b> ${h(item.match.explanation)}</div>` : ''}
       <div class="values">
         <div class="value"><small>${h(item.valueLabels[0])}</small>${h(item.crmValue)}</div>
         <div class="value site"><small>${h(item.valueLabels[1])}</small>${h(item.siteValue)}</div>
@@ -297,13 +302,13 @@ function queueTab() {
 
   const needle = ui.queue.search.trim().toLowerCase();
   const base = S.items.filter(inView);
-  const shown = base.filter((i) => (!ui.queue.kinds.size || ui.queue.kinds.has(i.kind))
+  const shown = base.filter((i) => (!ui.queue.kinds.size || ui.queue.kinds.has(typeOf(i)))
     && (!ui.queue.stances.size || ui.queue.stances.has(i.stance))
     && (!ui.queue.facility || i.facilityKey === ui.queue.facility)
-    && (!needle || `${i.facilityName} ${i.facilityPlace} ${i.title} ${i.crmValue} ${i.siteValue} ${i.accountName ?? ''}`.toLowerCase().includes(needle)));
-  const tally = (list, field) => list.reduce((m, i) => m.set(i[field], (m.get(i[field]) ?? 0) + 1), new Map());
-  const kinds = [...tally(base, 'kind')].map(([k, n]) => [k, KIND[k], n]).sort((a, b) => a[1].localeCompare(b[1]));
-  const stances = [...tally(base, 'stance')].map(([k, n]) => [k, STANCE[k][0], n]);
+    && (!needle || `${i.facilityName} ${i.facilityPlace} ${i.title} ${KIND[typeOf(i)]} ${i.crmValue} ${i.siteValue} ${i.accountName ?? ''}`.toLowerCase().includes(needle)));
+  const tally = (list, pick) => list.reduce((m, i) => m.set(pick(i), (m.get(pick(i)) ?? 0) + 1), new Map());
+  const kinds = [...tally(base, typeOf)].map(([k, n]) => [k, KIND[k], n]).sort((a, b) => a[1].localeCompare(b[1]));
+  const stances = [...tally(base, (i) => i.stance)].map(([k, n]) => [k, STANCE[k][0], n]);
 
   const chips = [];
   if (needle) chips.push(`<button class="chip" data-act="queue-clear-search" type="button">Search: ${h(ui.queue.search)} <span>×</span></button>`);

@@ -29,6 +29,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | `0dbdde4` style: give the dashboard a little more side space | One shared side margin for the header, the tab bar and the page, 20px on a phone and up to 56px on a wide window |
 | `a9f1f6b` feat: split "Possible match" into two Website link statuses | **Unconfirmed match** and **Relationship unverified**, each with its own reason, in the table, the filter and the comparison view. Display only, so saved rulings still stand |
 | `2e5c8f8` style: switch the dashboard to a dark gray theme | Dark gray page with lighter surfaces. Colours only |
+| feat: use the two match labels in the Review Queue's Type filter (the commit after `8e53897`) | The queue's "Possible match" type is split the same way, and each open question shows its label, reason and explanation. Display only |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
@@ -68,7 +69,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 143 tests, 143 pass, 0 fail |
+| Automated tests (`npm test`) | 144 tests, 144 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

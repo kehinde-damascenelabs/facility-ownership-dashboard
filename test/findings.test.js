@@ -548,3 +548,55 @@ test('a record that is a candidate for two listings is shown under the one that 
   assert.equal(record(ev, 'bellhaven-harbor-house', 'A-PC-OLD').role, 'unconfirmed match');
   assert.equal(record(ev, 'bellhaven-of-port-clinton', 'A-PC-OLD').role, 'relationship unverified');
 });
+
+test('a possible match is filed in the Review Queue under the same label as its Website link status', () => {
+  // Port Clinton: the listing has its confirmed account, so the extra record's item is "relationship unverified".
+  const ev = run();
+  const extra = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
+  assert.equal(extra.kind, 'possible_match', 'the item itself is the same kind of item as before');
+  assert.equal(extra.matchOpen, true);
+  assert.equal(extra.match.kind, 'unverified');
+  assert.deepEqual(extra.match, account(ev, 'A-PC-OLD').match, 'the queue and the CRM Accounts tab describe the record the same way');
+
+  const kettle = (identity) => run((d) => {
+    d.listings.push({ id: 'bellhaven-of-kettle', name: 'Bellhaven of Kettle', street: '5 Forge Rd', city: 'Kettle', state: 'OH', zip: '44020', care: ['Assisted Living'], administrator: 'Kit New', phone: '(555) 010-0020' });
+    const base = d.accounts.find((a) => a.account_id === 'A-OTHER');
+    d.accounts.push({ ...base, account_id: 'A-KET-1', name: 'Forge Road Care', billing_street: '5 Forge Road', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0021' });
+    d.accounts.push({ ...base, account_id: 'A-KET-2', name: 'Kettle Senior Home', billing_street: '5 Forge Rd', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0022' });
+  }, identity);
+  const key = (id) => `possible_match|bellhaven-of-kettle|${id}`;
+
+  // No account is confirmed for the listing: both candidates are "unconfirmed match".
+  const before = kettle();
+  for (const id of ['A-KET-1', 'A-KET-2']) {
+    assert.equal(get(before, key(id)).match.kind, 'unconfirmed', id);
+    assert.equal(get(before, key(id)).matchOpen, true, id);
+    assert.deepEqual(get(before, key(id)).match, account(before, id).match, id);
+  }
+
+  // Confirm the first. The second is now an additional record beside a confirmed account.
+  const oneConfirmed = kettle(new Map([['bellhaven-of-kettle|A-KET-1', { ruling: 'same', reason: 'Confirmed by phone.' }]]));
+  const second = get(oneConfirmed, key('A-KET-2'));
+  assert.equal(second.match.kind, 'unverified');
+  assert.equal(second.matchOpen, true);
+  assert.deepEqual(second.match, account(oneConfirmed, 'A-KET-2').match);
+  // Its label changed and its question did not, so an answer already given to it (even "unresolved") still stands.
+  assert.equal(second.fingerprint, get(before, key('A-KET-2')).fingerprint);
+  assert.equal(second.identityFingerprint, get(before, key('A-KET-2')).identityFingerprint);
+
+  // Answered items keep the type of the question that was asked, and are no longer shown as an open status.
+  const bothAnswered = kettle(new Map([
+    ['bellhaven-of-kettle|A-KET-1', { ruling: 'same', reason: 'Confirmed by phone.' }],
+    ['bellhaven-of-kettle|A-KET-2', { ruling: 'different', reason: 'A separate home at the same address.' }],
+  ]));
+  const confirmed = get(bothAnswered, key('A-KET-1'));
+  assert.equal(confirmed.matchOpen, false);
+  assert.equal(confirmed.match.kind, 'unconfirmed', 'a record is never described as an extra beside itself');
+  const ruledOut = get(bothAnswered, key('A-KET-2'));
+  assert.equal(ruledOut.matchOpen, false);
+  assert.equal(ruledOut.match.kind, 'unverified');
+  // Every possible-match item has a label, so none falls back to an unlabelled type.
+  for (const item of [...ev.items, ...before.items, ...bothAnswered.items].filter((i) => i.kind === 'possible_match')) {
+    assert.ok(['unconfirmed', 'unverified'].includes(item.match.kind), item.key);
+  }
+});
