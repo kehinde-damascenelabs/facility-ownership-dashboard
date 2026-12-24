@@ -148,9 +148,11 @@ function tableState(id) {
 function renderTable({ id, columns, rows, rowId, lede }) {
   const st = tableState(id);
   const needle = st.search.trim().toLowerCase();
+  // A column may filter on a shorter value than the text it shows.
+  const filterValue = (c, row) => String((c.value ?? c.text)(row));
   let shown = rows.filter((row) => {
     if (needle && !columns.some((c) => String(c.text(row)).toLowerCase().includes(needle))) return false;
-    return columns.every((c) => !st.filters[c.key]?.size || st.filters[c.key].has(String(c.text(row))));
+    return columns.every((c) => !st.filters[c.key]?.size || st.filters[c.key].has(filterValue(c, row)));
   });
   if (st.sort) {
     const col = columns.find((c) => c.key === st.sort.key);
@@ -166,8 +168,9 @@ function renderTable({ id, columns, rows, rowId, lede }) {
     const active = st.filters[c.key]?.size;
     let menu = '';
     if (st.menu === c.key) {
-      const tally = new Map();
-      for (const row of rows) tally.set(String(c.text(row)), (tally.get(String(c.text(row))) ?? 0) + 1);
+      // c.options are offered even when no row has them, with a count of 0.
+      const tally = new Map((c.options ?? []).map((value) => [value, 0]));
+      for (const row of rows) tally.set(filterValue(c, row), (tally.get(filterValue(c, row)) ?? 0) + 1);
       menu = `<div class="menu" data-menu>${[...tally.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([value, n]) =>
         `<label><input type="checkbox" data-act="toggle-filter" data-table="${id}" data-col="${c.key}" value="${h(value)}"${st.filters[c.key]?.has(value) ? ' checked' : ''}> ${h(value)} <small>${n}</small></label>`).join('')}</div>`;
     }
@@ -203,10 +206,8 @@ const agreementOfListing = (l) => {
 };
 // The records Compare will show beyond the first. Counted from the comparison
 // itself, confirmed or not, so it says nothing about which of them match.
-const additionalRecords = (l) => {
-  const extra = (S.comparisons[l.id]?.records.length ?? 0) - 1;
-  return extra > 0 ? plural(extra, 'additional record') : '—';
-};
+const additionalCount = (l) => Math.max((S.comparisons[l.id]?.records.length ?? 0) - 1, 0);
+const additionalRecords = (l) => (additionalCount(l) ? plural(additionalCount(l), 'additional record') : '—');
 const toneOfAgreement = (text) => (text === 'All fields agree' ? 'ok' : text === '—' ? 'muted' : 'warn');
 const reviewOf = (row, related) => (related ? REVIEW[row.review] : ['—', 'muted']);
 
@@ -242,7 +243,7 @@ function listingsTab() {
     { key: 'foundOn', label: 'Found on', filter: true, text: (l) => l.foundOn },
     { key: 'link', label: 'CRM link', filter: true, text: (l) => LISTING_LINK[l.link][0], html: (l) => badge(LISTING_LINK[l.link]) + (l.accountNames.length ? `<div class="sub">${h(l.accountNames.join('; '))}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfListing, html: (l) => badge([agreementOfListing(l), toneOfAgreement(agreementOfListing(l))]) },
-    { key: 'additional', label: 'Additional CRM records', text: additionalRecords, tip: 'Counts CRM records beyond the first in Compare. A dash means there are no additional records.' },
+    { key: 'additional', label: 'Additional CRM records', filter: true, options: ['—', '1', '2', '3'], value: (l) => String(additionalCount(l) || '—'), text: additionalRecords, tip: 'Counts CRM records beyond the first in Compare. A dash means there are no additional records.' },
     { key: 'review', label: 'Review', filter: true, text: (l) => REVIEW[l.review][0], html: (l) => badge(REVIEW[l.review]) },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
