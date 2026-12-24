@@ -19,7 +19,7 @@ Three tabs, in this order:
 
 1. **CRM Accounts.** Every facility account. One column says whether the record is *linked to a website listing*. A separate column says whether *all fields agree*. A record can be the right facility and still be wrong.
 2. **Source Listings.** Every community read from the website, with where it was found and which account it is linked to.
-3. **Review Queue.** One group per facility, one item per difference. Each item shows the CRM value beside the website value, why the tool thinks they are the same facility, exactly what approving would do, and three choices: **Approve**, **Reject**, or **Unresolved** with a reason.
+3. **Review Queue.** A compact table, one row per difference, with the facility, the finding, its status or decision and a short reason. Open a row, by mouse or keyboard, to see the CRM value beside the website value, why the tool thinks they are the same facility, exactly what approving would do, and three choices: **Approve**, **Reject**, or **Unresolved** with a reason.
 
 Tables can be searched and filtered from the column headers. Active filters show as chips, and one button clears them. A side-by-side comparison opens from any row. **Run Check** and the result of the latest check stay in the header.
 

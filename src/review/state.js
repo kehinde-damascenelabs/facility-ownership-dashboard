@@ -116,6 +116,8 @@ export function buildState({ operator, snapshot, decisions, target }) {
 const historyRow = (d) => ({
   ...brief(d), key: d.item_key, target: d.target, kind: d.item.kind, facilityName: d.item.facilityName, title: d.item.title,
   crmValue: d.item.crmValue, siteValue: d.item.siteValue, effect: d.item.effect, valueLabels: d.item.valueLabels,
+  // As they stood when the decision was made, not as they are now.
+  accountName: d.item.accountName ?? null, basis: d.item.basis ?? null, evidence: d.item.evidence ?? [],
 });
 
 const emptyCounts = () => ({ items: 0, open: 0, ready: 0, judgment: 0, keep: 0, waiting: 0, unresolved: 0, approved: 0, rejected: 0, failed: 0, facilities: 0, reconciled: 0 });

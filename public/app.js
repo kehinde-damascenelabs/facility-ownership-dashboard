@@ -75,7 +75,7 @@ let S = null;
 const ui = {
   tab: 'accounts',
   tables: {},
-  queue: { show: 'needs', search: '', kinds: new Set(), stances: new Set(), facility: null, menu: null },
+  queue: { show: 'needs', search: '', kinds: new Set(), stances: new Set(), facility: null, menu: null, open: new Set() },
   drafts: new Map(), errors: new Map(), busy: new Set(), confirmAll: null, justDone: [],
   drawer: null, running: false,
 };
@@ -271,6 +271,64 @@ function queueFilterMenu(name, label, options, selected) {
     ? `<div class="menu" data-menu>${options.map(([value, text, n]) => `<label><input type="checkbox" data-act="queue-filter" data-menu-name="${name}" value="${h(value)}"${selected.has(value) ? ' checked' : ''}> ${h(text)} <small>${n}</small></label>`).join('')}</div>` : ''}</span>`;
 }
 
+const DECISION = { approve: ['Approved', 'ok'], reject: ['Rejected', 'muted'], unresolved: ['Unresolved', 'info'] };
+const RESULT_OF = { applied: 'Applied and read back', failed: 'Failed', not_sent: 'Not sent (writes off)', local: 'Recorded locally', none: 'No CRM change' };
+const EMPTY = {
+  needs: 'Nothing needs a decision.', unresolved: 'Nothing is unresolved.', waiting: 'Nothing is waiting.',
+  decided: 'Nothing has been decided without a CRM change.', all: 'There are no review items.', history: 'No decisions have been recorded yet.',
+};
+
+const stepList = (steps) => (steps.length ? `<ul class="steps">${steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>` : '');
+const evidenceList = (basis, evidence) => `<ul class="why">
+  ${basis ? `<li class="agree">Identity: ${h(basis)}</li>` : ''}
+  ${evidence.map((e) => `<li class="${h(e.tone)}">${h(e.text)}</li>`).join('')}
+</ul>`;
+const valueBoxes = (row) => `<div class="values">
+  <div class="value"><small>${h(row.valueLabels[0])}</small>${h(row.crmValue)}</div>
+  <div class="value site"><small>${h(row.valueLabels[1])}</small>${h(row.siteValue)}</div>
+</div>`;
+const onAccount = (row) => (row.accountName && row.accountName !== row.facilityName ? `on ${row.accountName}` : '');
+const findingCell = (row) => `${h(row.title)}<div class="sub one-line">${onAccount(row) ? `${h(onAccount(row))} · ` : ''}${h(row.crmValue)} → ${h(row.siteValue)}</div>`;
+
+// The one line that says why an item stands where it does, when anything does.
+function shortReason(item) {
+  if (item.status === 'apply_failed') return `The change did not complete. ${item.decision.error ?? ''}`;
+  if (item.status === 'waiting') return item.waitingOn;
+  return item.decision?.reason || item.reopened || (item.matchOpen ? item.match?.reason : '') || '';
+}
+
+// One compact row per item, with its details in a second row that is drawn only
+// while it is open. The button in the first cell is what the keyboard uses; the
+// rest of the row also answers to the mouse.
+function queueTable(statusHeading, rows) {
+  const body = rows.map(({ id, name, facility, finding, status, reason, detail }) => {
+    const open = ui.queue.open.has(id);
+    return `<tr class="clickable${open ? ' open' : ''}" data-act="queue-toggle" data-id="${h(id)}">
+      <td><button class="toggle" id="row-${h(id)}" data-act="queue-toggle" data-id="${h(id)}" type="button" aria-expanded="${open}" aria-label="Details: ${h(name)}">${open ? '▾' : '▸'}</button></td>
+      <td>${facility}</td><td>${finding}</td><td>${status}</td><td><div class="clamp">${h(reason || '—')}</div></td>
+    </tr>${open ? `<tr class="detail"><td colspan="5">${detail()}</td></tr>` : ''}`;
+  }).join('');
+  return `<div class="tablewrap"><table class="queue">
+    <colgroup><col class="c-toggle"><col class="c-facility"><col class="c-finding"><col class="c-status"><col></colgroup>
+    <thead><tr><th aria-label="Details"></th><th>Facility</th><th>Finding</th><th>${h(statusHeading)}</th><th>Reason</th></tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
+
+// What the facility as a whole offers: its state, the comparison and the bulk approval.
+function facilityBar(key) {
+  const all = S.items.filter((i) => i.facilityKey === key);
+  const open = all.filter((i) => ['open', 'apply_failed'].includes(i.status)).length;
+  const recommended = all.filter((i) => i.status === 'open' && ['change', 'keep'].includes(i.stance));
+  const listing = S.listings.find((l) => l.id === key);
+  return `<div class="facility-bar">
+    ${listing ? badge(LISTING_LINK[listing.link]) : badge(ACCOUNT_LINK.not_listed)}
+    <span class="sub">${open} of ${all.length} items for this facility awaiting a decision</span>
+    <span class="spacer"></span>
+    ${recommended.length > 1 ? `<button class="btn small" data-act="approve-all" data-facility="${h(key)}" type="button">${ui.confirmAll === key ? `Confirm: approve ${recommended.length} recommended` : `Approve all recommended (${recommended.length})`}</button>` : ''}
+    <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">Compare side by side</button>
+  </div>`;
+}
+
 function itemHtml(item) {
   const busy = ui.busy.has(item.key);
   const decided = ['approved', 'rejected', 'unresolved'].includes(item.status);
@@ -284,15 +342,15 @@ function itemHtml(item) {
 
   let right = '';
   if (item.status === 'waiting') {
-    right = `<div class="decided"><b>Not decidable yet.</b> ${h(item.waitingOn)}</div>`;
+    right = `<div class="decided"><b class="label">Decision</b><b>Not decidable yet.</b> ${h(item.waitingOn)}</div>`;
   } else if (decided && !ui.drafts.has(`edit:${item.key}`)) {
     const d = item.decision;
-    right = `<div class="decided">${badge(STATUS[item.status])} <span class="sub">${h(when(d.decidedAt))}</span>
-      ${d.reason ? `<div class="reason">${h(d.reason)}</div>` : ''}
-      ${d.steps.length ? `<ul class="steps">${d.steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>` : ''}
+    right = `<div class="decided"><b class="label">Recorded decision</b>${badge(STATUS[item.status])} <span class="sub">${h(when(d.decidedAt))}</span>
+      <div class="reason"><span class="sub">Review note</span><br>${h(d.reason || 'No note was written.')}</div>
+      ${stepList(d.steps)}
       <button class="btn link" data-act="edit-decision" data-key="${h(item.key)}" type="button">Change this decision</button></div>`;
   } else {
-    right = `<div class="decide">
+    right = `<div class="decide"><b class="label">Your decision and review note</b>
       <textarea id="reason-${h(item.key)}" data-act="draft" data-key="${h(item.key)}" placeholder="${h(reasonHint)}" aria-label="Reason">${h(draft)}</textarea>
       ${ui.errors.has(item.key) ? `<div class="error">${h(ui.errors.get(item.key))}</div>` : ''}
       <div class="buttons">
@@ -303,29 +361,48 @@ function itemHtml(item) {
   }
 
   const failed = item.status === 'apply_failed'
-    ? `<div class="notice bad"><b>The change did not complete.</b> ${h(item.decision.error ?? '')}<ul class="steps">${item.decision.steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>${item.decision.stale
+    ? `<div class="notice bad"><b>The change did not complete.</b> ${h(item.decision.error ?? '')}${stepList(item.decision.steps)}${item.decision.stale
       ? 'Approving again will not change this: the record is not as it was when the item was shown. Press <b>Run Check</b> and review what it shows.'
       : 'Retry is safe: it reads the CRM first, sends only what is still missing, and never creates a record a second time.'}</div>` : '';
   const reopened = item.reopened
     ? `<div class="notice">${h(item.reopened)}${item.previous ? ` Earlier: ${h(item.previous.decision)} on ${h(when(item.previous.decidedAt))}${item.previous.reason ? `, "${h(item.previous.reason)}"` : ''}.` : ''}</div>` : '';
+  // Notes from earlier decisions on this item. The current one is shown with the decision.
+  const earlier = S.history.filter((d) => d.key === item.key && d.id !== item.decision?.id);
+  const notes = earlier.length
+    ? `<b class="label">Earlier review notes</b><ul class="notes">${earlier.map((d) => `<li>${badge(DECISION[d.decision])} <span class="sub">${h(when(d.decidedAt))}</span> ${h(d.reason || 'No note was written.')}</li>`).join('')}</ul>` : '';
 
-  return `<div class="item" data-item="${h(item.key)}">
+  return `${facilityBar(item.facilityKey)}<div class="item" data-item="${h(item.key)}">
     <div>
-      <h4>${h(item.title)} ${badge(STANCE[item.stance])}${item.accountName && item.accountName !== item.facilityName ? `<span class="sub">on ${h(item.accountName)}</span>` : ''}</h4>
+      <h4>${h(item.title)} ${badge(STANCE[item.stance])}${onAccount(item) ? `<span class="sub">${h(onAccount(item))}</span>` : ''}</h4>
       ${item.matchOpen && item.match ? `<div class="sub status-line">${badge(ACCOUNT_LINK[item.match.kind])} <b>${h(item.match.reason)}.</b> ${h(item.match.explanation)}</div>` : ''}
-      <div class="values">
-        <div class="value"><small>${h(item.valueLabels[0])}</small>${h(item.crmValue)}</div>
-        <div class="value site"><small>${h(item.valueLabels[1])}</small>${h(item.siteValue)}</div>
-      </div>
-      <ul class="why">
-        ${item.basis ? `<li class="agree">Identity: ${h(item.basis)}</li>` : ''}
-        ${item.evidence.map((e) => `<li class="${h(e.tone)}">${h(e.text)}</li>`).join('')}
-      </ul>
+      ${valueBoxes(item)}
+      <b class="label">Evidence</b>
+      ${evidenceList(item.basis, item.evidence)}
       <div class="effect"><b>${item.stance === 'wait' ? 'What happens later' : 'Exactly what approving does'}</b>${h(item.effect)}</div>
       ${item.caveat ? `<div class="caveat">${h(item.caveat)}</div>` : ''}
-      ${reopened}${failed}
+      ${reopened}${failed}${notes}
     </div>
     <div>${right}</div>
+  </div>`;
+}
+
+// A past decision, as it was recorded, with the evidence it was given on.
+function historyHtml(d) {
+  return `<div class="item">
+    <div>
+      <h4>${h(d.title)}${onAccount(d) ? `<span class="sub">${h(onAccount(d))}</span>` : ''}</h4>
+      ${valueBoxes(d)}
+      <b class="label">Evidence when this was decided</b>
+      ${evidenceList(d.basis, d.evidence)}
+      <div class="effect"><b>What approving was to do</b>${h(d.effect)}</div>
+    </div>
+    <div><div class="decided"><b class="label">Recorded decision</b>${badge(DECISION[d.decision])} <span class="sub">${h(when(d.decidedAt))}</span>
+      <div class="reason"><span class="sub">Review note</span><br>${h(d.reason || 'No note was written.')}</div>
+      <div>${h(RESULT_OF[d.applyStatus])}</div>
+      ${d.error ? `<div class="notice bad">${h(d.error)}</div>` : ''}
+      ${stepList(d.steps)}
+      <div class="sub">CRM: ${h(d.target)}</div>
+    </div></div>
   </div>`;
 }
 
@@ -333,16 +410,17 @@ function queueTab() {
   const c = S.counts;
   const pills = [['needs', 'Needs decision', c.open], ['unresolved', 'Unresolved', c.unresolved], ['waiting', 'Waiting', c.waiting], ['decided', 'Decided, no CRM change', c.approved + c.rejected], ['all', 'All items', c.items], ['history', 'History', S.history.length]];
   const pillsHtml = `<div class="pills">${pills.map(([key, label, n]) => `<button class="pill" data-act="queue-show" data-show="${key}" aria-pressed="${ui.queue.show === key}" type="button">${h(label)}<b>${n}</b></button>`).join('')}</div>`;
-  const lede = `<p class="lede">One row per facility, one decision per difference. <b>Ready to approve</b> means the evidence supports the change. <b>Needs your judgment</b> means it does not, and the tool recommends nothing. A facility is reconciled only when every one of its differences has a decision. A change that has been applied and read back leaves the queue and stays in History. ${c.ready} ready, ${c.judgment} need judgment, ${c.keep} recommend no change${c.failed ? `, ${c.failed} failed` : ''}.</p>`;
+  const lede = `<p class="lede">One row per item, one decision per difference. Open a row for its evidence, decision and notes. <b>Ready to approve</b> means the evidence supports the change. <b>Needs your judgment</b> means it does not, and the tool recommends nothing. A facility is reconciled only when every one of its differences has a decision. A change that has been applied and read back leaves the queue and stays in History. ${c.ready} ready, ${c.judgment} need judgment, ${c.keep} recommend no change${c.failed ? `, ${c.failed} failed` : ''}.</p>`;
 
   if (ui.queue.show === 'history') {
-    const rows = S.history.map((d) => `<tr><td class="num">${h(when(d.decidedAt))}</td><td><b>${h(d.facilityName)}</b><div class="sub">${h(d.title)}</div></td>
-      <td>${badge(d.decision === 'approve' ? ['Approved', 'ok'] : d.decision === 'reject' ? ['Rejected', 'muted'] : ['Unresolved', 'info'])}</td>
-      <td>${h(d.reason || '—')}</td>
-      <td>${h({ applied: 'Applied and read back', failed: 'Failed', not_sent: 'Not sent (writes off)', local: 'Recorded locally', none: '—' }[d.applyStatus])}${d.steps.length ? `<ul class="steps">${d.steps.map((s) => `<li>${h(s)}</li>`).join('')}</ul>` : ''}</td>
-      <td class="sub">${h(d.target)}</td></tr>`).join('');
+    const rows = S.history.map((d) => ({
+      id: `history-${d.id}`, name: `${d.facilityName}, ${d.title}, ${when(d.decidedAt)}`,
+      facility: `<b>${h(d.facilityName)}</b>`, finding: findingCell(d),
+      status: `${badge(DECISION[d.decision])}<div class="sub">${h(when(d.decidedAt))}</div><div class="sub">${h(RESULT_OF[d.applyStatus])}</div>`,
+      reason: d.reason, detail: () => historyHtml(d),
+    }));
     return `${pillsHtml}<p class="lede">Every decision ever recorded, newest first. Decisions are never edited or removed; changing your mind adds a new row.</p>
-      <div class="tablewrap"><table><thead><tr><th>When</th><th>Facility and item</th><th>Decision</th><th>Reason</th><th>Result</th><th>CRM</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="sub">No decisions yet.</td></tr>'}</tbody></table></div>`;
+      ${rows.length ? queueTable('Decision', rows) : `<div class="empty">${EMPTY.history}</div>`}`;
   }
 
   const needle = ui.queue.search.trim().toLowerCase();
@@ -361,31 +439,26 @@ function queueTab() {
   for (const k of ui.queue.kinds) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="kinds" data-value="${h(k)}" type="button">Type: ${h(KIND[k])} <span>×</span></button>`);
   for (const k of ui.queue.stances) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="stances" data-value="${h(k)}" type="button">Tool's position: ${h(STANCE[k][0])} <span>×</span></button>`);
 
+  // Items of one facility stay next to each other.
   const groups = new Map();
   for (const item of shown) {
     if (!groups.has(item.facilityKey)) groups.set(item.facilityKey, []);
     groups.get(item.facilityKey).push(item);
   }
-  const groupsHtml = [...groups.entries()].map(([key, list]) => {
-    const first = list[0];
-    const all = S.items.filter((i) => i.facilityKey === key);
-    const open = all.filter((i) => ['open', 'apply_failed'].includes(i.status)).length;
-    const recommended = all.filter((i) => i.status === 'open' && ['change', 'keep'].includes(i.stance));
-    const listing = S.listings.find((l) => l.id === key);
-    const done = ui.justDone.filter((d) => d.facilityKey === key);
-    return `<section class="group">
-      <header>
-        <h3>${h(first.facilityName)}</h3><span class="sub">${h(first.facilityPlace)}</span>
-        ${listing ? badge(LISTING_LINK[listing.link]) : badge(ACCOUNT_LINK.not_listed)}
-        <span class="sub">${open} of ${all.length} awaiting a decision</span>
-        <span class="spacer"></span>
-        ${recommended.length > 1 ? `<button class="btn small" data-act="approve-all" data-facility="${h(key)}" type="button">${ui.confirmAll === key ? `Confirm: approve ${recommended.length} recommended` : `Approve all recommended (${recommended.length})`}</button>` : ''}
-        <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">Compare side by side</button>
-      </header>
-      ${done.map((d) => `<div class="done-line">✓ ${h(d.title)}: ${h(d.message)}${d.link ? ` <a href="${h(d.link)}" target="_blank" rel="noopener">See it in the simulated CRM</a>` : ''}</div>`).join('')}
-      ${list.map(itemHtml).join('')}
-    </section>`;
-  }).join('');
+  const rows = [...groups.values()].flat().map((item) => {
+    const under = item.decision && item.status !== 'apply_failed' ? h(when(item.decision.decidedAt))
+      : ['open', 'apply_failed'].includes(item.status) ? badge(STANCE[item.stance]) : '';
+    return {
+      id: item.key, name: `${item.facilityName}, ${item.title}`,
+      facility: `<b>${h(item.facilityName)}</b><div class="sub">${h(item.facilityPlace)}</div>`, finding: findingCell(item),
+      status: `${badge(STATUS[item.status])}<div class="sub">${under}</div>`,
+      reason: shortReason(item), detail: () => itemHtml(item),
+    };
+  });
+  // What was just applied has usually left the view, so its confirmation is shown
+  // above the table. Only the latest few, so the table stays near the top.
+  let done = ui.justDone.slice(0, 3).map((d) => `<div class="done-line">✓ ${h(d.facilityName)}, ${h(d.title)}: ${h(d.message)}${d.link ? ` <a href="${h(d.link)}" target="_blank" rel="noopener">See it in the simulated CRM</a>` : ''}</div>`).join('');
+  if (ui.justDone.length > 3) done += `<p class="sub">${plural(ui.justDone.length - 3, 'earlier change')} applied since this page opened. History lists them.</p>`;
 
   return `${pillsHtml}${lede}
     <div class="toolbar">
@@ -395,7 +468,8 @@ function queueTab() {
       <span class="shown">${plural(shown.length, 'item')} in ${groups.size} ${groups.size === 1 ? 'facility' : 'facilities'}</span>
       <div class="chips">${chips.join('')}${chips.length ? '<button class="btn small" data-act="queue-clear-all" type="button">Clear all filters</button>' : ''}</div>
     </div>
-    ${groupsHtml || `<div class="empty">${base.length ? 'Nothing matches these filters.' : ui.queue.show === 'needs' ? 'Nothing needs a decision.' : 'Nothing here.'}</div>`}`;
+    ${done}
+    ${rows.length ? queueTable('Status or decision', rows) : `<div class="empty">${base.length ? 'Nothing matches these filters.' : EMPTY[ui.queue.show]}</div>`}`;
 }
 
 // ---------- side-by-side comparison ----------
@@ -524,7 +598,7 @@ async function decide(key, decision) {
     ui.drafts.delete(`edit:${key}`);
     ok = out.apply.status !== 'failed';
     if (out.apply.status === 'applied') {
-      ui.justDone.unshift({ facilityKey: item.facilityKey, title: item.title, message: out.apply.steps.at(-1), link: S.simulator && item.accountId ? `${S.simulator.browserUrl}account/${encodeURIComponent(item.accountId)}` : null });
+      ui.justDone.unshift({ facilityName: item.facilityName, title: item.title, message: out.apply.steps.at(-1), link: S.simulator && item.accountId ? `${S.simulator.browserUrl}account/${encodeURIComponent(item.accountId)}` : null });
       toast(`Applied: ${item.facilityName}, ${item.title[0].toLowerCase()}${item.title.slice(1)}. ${out.apply.steps.at(-1)}`);
     } else if (out.apply.status === 'failed') toast(`The change did not complete: ${out.apply.error}`, 'bad');
     else if (out.apply.status === 'not_sent') toast('Saved, but not sent: writes to the live CRM are switched off.');
@@ -585,8 +659,13 @@ document.addEventListener('click', (event) => {
     else if (act === 'clear-all') { st.search = ''; st.filters = {}; }
     else if (act === 'open-compare') ui.drawer = { kind: el.dataset.kind, id: el.dataset.id };
     else if (act === 'close-drawer') ui.drawer = null;
-    else if (act === 'goto-queue') { ui.drawer = null; ui.tab = 'queue'; ui.queue = { ...ui.queue, show: 'all', facility: el.dataset.facility, search: '', kinds: new Set(), stances: new Set() }; }
-    else if (act === 'queue-show') ui.queue.show = el.dataset.show;
+    else if (act === 'goto-queue') { ui.drawer = null; ui.tab = 'queue'; ui.queue = { ...ui.queue, show: 'all', facility: el.dataset.facility, search: '', kinds: new Set(), stances: new Set(), open: new Set() }; }
+    else if (act === 'queue-show') { ui.queue.show = el.dataset.show; ui.queue.open = new Set(); }
+    else if (act === 'queue-toggle') {
+      // A click that ends a text selection is for copying, not for closing the row.
+      if (el.tagName === 'TR' && String(window.getSelection())) return;
+      if (!ui.queue.open.delete(el.dataset.id)) ui.queue.open.add(el.dataset.id);
+    }
     else if (act === 'queue-drop') ui.queue[el.dataset.menuName].delete(el.dataset.value);
     else if (act === 'queue-clear-search') ui.queue.search = '';
     else if (act === 'queue-clear-facility') ui.queue.facility = null;

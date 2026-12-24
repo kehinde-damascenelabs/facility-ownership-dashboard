@@ -134,7 +134,9 @@ test('Lima rerun: after the parent is corrected, phone and administrator are sti
   assert.equal(find(state, 'phone|A-LIMA').status, 'open');
   assert.equal(find(state, 'administrator|A-LIMA').status, 'open');
   assert.equal(state.listings.find((l) => l.id === 'bellhaven-crossings-of-lima').review, 'needs_decision', 'the facility is not reconciled yet');
-  assert.equal(state.history.find((h) => h.key === 'parent|A-LIMA').applyStatus, 'applied');
+  const applied = state.history.find((h) => h.key === 'parent|A-LIMA');
+  assert.equal(applied.applyStatus, 'applied');
+  assert.ok(applied.basis && applied.evidence.length, 'history keeps the evidence the decision was made on');
   // The existing contact was preserved throughout.
   assert.equal(sim.contacts.get('C-LIMA').account_id, 'A-LIMA');
 });
