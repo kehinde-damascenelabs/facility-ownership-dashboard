@@ -31,6 +31,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | `2e5c8f8` style: switch the dashboard to a dark gray theme | Dark gray page with lighter surfaces. Colours only |
 | feat: use the two match labels in the Review Queue's Type filter (the commit after `8e53897`) | The queue's "Possible match" type is split the same way, and each open question shows its label, reason and explanation. Display only |
 | feat: replace "Superseded" with Legacy account and Duplicate, and add status tooltips (the commit after `e5abc1a`) | The label follows the CRM field the record points through, the account it points to stays visible, and every link status badge has a tooltip on hover and keyboard focus. Display only |
+| feat: separate field agreement from the CRM record count (the commit after `fd7dc2f`) | Source Listings has its own **CRM records compared** column; Field agreement describes only the confirmed account. Display only |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 

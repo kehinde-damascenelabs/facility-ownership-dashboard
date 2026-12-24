@@ -138,7 +138,7 @@ function countItems(items, evaluation, perFacility, facilityState) {
   c.listingsLinked = evaluation.listings.filter((l) => l.link === 'linked').length;
   c.listingsUnconfirmed = evaluation.listings.filter((l) => l.link === 'unconfirmed').length;
   c.listingsMissing = evaluation.listings.filter((l) => l.link === 'missing').length;
-  c.listingsAllAgree = evaluation.listings.filter((l) => l.link === 'linked' && l.differences === 0 && l.accountIds.length === 1).length;
+  c.listingsAllAgree = evaluation.listings.filter((l) => l.link === 'linked' && l.differences === 0).length;
   c.facilityAccounts = evaluation.accounts.length;
   c.parentAccounts = evaluation.parentAccounts;
   c.accountsLinked = linked.length;

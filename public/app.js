@@ -172,7 +172,9 @@ function renderTable({ id, columns, rows, rowId, lede }) {
         `<label><input type="checkbox" data-act="toggle-filter" data-table="${id}" data-col="${c.key}" value="${h(value)}"${st.filters[c.key]?.has(value) ? ' checked' : ''}> ${h(value)} <small>${n}</small></label>`).join('')}</div>`;
     }
     const arrow = st.sort?.key === c.key ? (st.sort.dir === 1 ? ' ▲' : ' ▼') : '';
-    return `<th><span class="th"><button data-act="sort" data-table="${id}" data-col="${c.key}" type="button" title="Sort">${h(c.label)}${arrow}</button>${c.filter
+    // A column with an explanation shows it on hover and focus, in place of the "Sort" hint.
+    const hint = c.tip ? `data-tip="${h(c.tip)}" aria-describedby="tip"` : 'title="Sort"';
+    return `<th><span class="th"><button data-act="sort" data-table="${id}" data-col="${c.key}" type="button" ${hint}>${h(c.label)}${arrow}</button>${c.filter
       ? `<button class="funnel ${active ? 'on' : ''}" data-act="open-menu" data-table="${id}" data-col="${c.key}" type="button" aria-label="Filter ${h(c.label)}" title="Filter ${h(c.label)}">▾${active ? ` ${active}` : ''}</button>` : ''}${menu}</span></th>`;
   }).join('');
   const body = shown.map((row) => `<tr class="clickable" data-act="open-compare" data-kind="${id}" data-id="${h(rowId(row))}" tabindex="0">${columns.map((c) => `<td>${c.html ? c.html(row) : h(c.text(row))}</td>`).join('')}</tr>`).join('');
@@ -191,12 +193,16 @@ const agreementOfAccount = (a) => {
   if (a.role === 'kept for billing') return 'Kept for billing';
   return a.differences === 0 ? 'All fields agree' : `${plural(a.differences, 'field')} differ${a.differences === 1 ? 's' : ''}`;
 };
+// Field agreement speaks only for the confirmed account. How many records there
+// are to look at is its own column.
 const agreementOfListing = (l) => {
+  if (l.link === 'unconfirmed') return 'Unconfirmed match';
   if (l.link !== 'linked') return '—';
   if (l.differences === null) return 'New account needed';
-  const extra = l.accountIds.length > 1 ? `, ${plural(l.accountIds.length, 'record')}` : '';
-  return (l.differences === 0 ? 'All fields agree' : `${plural(l.differences, 'field')} differ${l.differences === 1 ? 's' : ''}`) + extra;
+  return l.differences === 0 ? 'All fields agree' : `${plural(l.differences, 'field')} differ${l.differences === 1 ? 's' : ''}`;
 };
+// Counted from the comparison itself, so the number is what Compare will show.
+const recordsCompared = (l) => plural(S.comparisons[l.id]?.records.length ?? 0, 'record');
 const toneOfAgreement = (text) => (text === 'All fields agree' ? 'ok' : text === '—' ? 'muted' : 'warn');
 const reviewOf = (row, related) => (related ? REVIEW[row.review] : ['—', 'muted']);
 
@@ -232,13 +238,14 @@ function listingsTab() {
     { key: 'foundOn', label: 'Found on', filter: true, text: (l) => l.foundOn },
     { key: 'link', label: 'CRM link', filter: true, text: (l) => LISTING_LINK[l.link][0], html: (l) => badge(LISTING_LINK[l.link]) + (l.accountNames.length ? `<div class="sub">${h(l.accountNames.join('; '))}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfListing, html: (l) => badge([agreementOfListing(l), toneOfAgreement(agreementOfListing(l))]) },
+    { key: 'compared', label: 'CRM records compared', text: recordsCompared, tip: 'Counts the CRM records shown in Compare, including any unconfirmed candidates.' },
     { key: 'review', label: 'Review', filter: true, text: (l) => REVIEW[l.review][0], html: (l) => badge(REVIEW[l.review]) },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
   const c = S.counts;
   return renderTable({
     id: 'listings', columns, rows: S.listings, rowId: (l) => l.id,
-    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees and no other record is in question. Unconfirmed match, where some records share details and none is confirmed: ${c.listingsUnconfirmed}. No account: ${c.listingsMissing}.`,
+    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees. Unconfirmed match, where some records share details and none is confirmed: ${c.listingsUnconfirmed}. No account: ${c.listingsMissing}.`,
   });
 }
 
