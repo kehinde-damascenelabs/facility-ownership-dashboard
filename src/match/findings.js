@@ -175,7 +175,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   };
   const add = (item) => {
     const { material, ...rest } = item;
-    items.push({ evidence: [], caveat: null, waitingOn: null, valueLabels: ['CRM', 'Website'], ...rest, fingerprint: fingerprint(material) });
+    items.push({ evidence: [], caveat: null, waitingOn: null, blockedBy: null, valueLabels: ['CRM', 'Website'], ...rest, fingerprint: fingerprint(material) });
   };
 
   const score = (r) => evidenceCount(r.sig);
@@ -485,6 +485,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ...common, stance: 'wait',
           evidence: [billing],
           waitingOn: `Waiting for the parent of ${primary.a.name} (${primary.a.account_id}) to be corrected. That record then becomes the account this one points to.`,
+          blockedBy: `parent|${primary.a.account_id}`,
           effect: `Once ${primary.a.name} is under ${operator.name}: set chow_current_account on this account to it. This account keeps its parent, its status and its billing history, and no account is created.`,
           action: { type: 'none' },
           material: ['parent', a.account_id, a.parent_id, operatorParentId, 'chow-wait', primary.a.account_id],
@@ -544,7 +545,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           key: `contact_move|${c.contact_id}`, kind: 'contact_move', stance: 'wait',
           title: 'Contact attached only to the duplicate', valueLabels: ['This record', 'Record to keep'],
           crmValue: contactLabel(c), siteValue: '(not a contact there)',
-          waitingOn: 'Waiting for the duplicate decision above to be applied.',
+          waitingOn: `Waiting for the duplicate decision on ${a.name} to be applied.`,
+          blockedBy: `duplicate|${a.account_id}`,
           effect: `After the duplicate is marked: move ${c.name} to ${primary.a.name} so the contact is not left on an inactive record.`,
           caveat: UNVERIFIED_WRITE,
           action: { type: 'none' },
@@ -680,6 +682,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         key: `administrator|new|${listing.id}`, kind: 'administrator', stance: 'wait',
         title: 'Administrator for the new account', crmValue: '(account not created yet)', siteValue: listing.administrator,
         waitingOn: 'Waiting for the new account to be created.',
+        // An account kept for billing gets its replacement through the ownership change.
+        blockedBy: held.length ? `parent|${held[0].a.account_id}` : `create_account|${listing.id}`,
         effect: `Once the new account exists, adding ${listing.administrator} as its Administrator contact becomes its own decision.`,
         caveat: UNVERIFIED_WRITE,
         action: { type: 'none' },

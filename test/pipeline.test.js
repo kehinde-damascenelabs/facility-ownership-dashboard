@@ -57,6 +57,18 @@ test('a decision is asked again when the evidence changes, and the old one stays
   assert.ok(site.requested.length > 0);
 });
 
+test('only the latest decision on an item is the standing one', async (t) => {
+  const { app } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await decide(app, 'phone|A-GOSHEN', 'reject', 'Checking with the account owner.');
+  await decide(app, 'phone|A-GOSHEN', 'approve');
+  const rows = app.getState().history.filter((h) => h.key === 'phone|A-GOSHEN');
+  assert.deepEqual(rows.map((h) => [h.decision, h.standing]), [['approve', true], ['reject', false]]);
+  assert.equal(rows[0].applyStatus, 'applied');
+  assert.equal(rows[0].facilityKey, 'bellhaven-of-goshen', 'an applied approval can still be filed under its facility');
+});
+
 test('a change to one field does not reopen a decision about another', async (t) => {
   const { app, data } = await setup();
   t.after(() => app.close());

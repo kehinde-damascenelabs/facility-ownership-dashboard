@@ -318,6 +318,14 @@ test('an ownership change waits while the community\'s other record is still und
   // The record without the unpaid balance is re-parented directly; nothing is created.
   assert.deepEqual(get(ev, 'parent|A-TIFFIN-2').action.set, { parent_id: 'P-BELL' });
   assert.ok(!ev.items.some((i) => i.action.type === 'chow'));
+  assert.equal(kept.blockedBy, 'parent|A-TIFFIN-2');
+});
+
+test('every waiting item names an item that is there to be decided first', () => {
+  const ev = run();
+  const waiting = ev.items.filter((i) => i.stance === 'wait');
+  assert.ok(waiting.length);
+  for (const item of waiting) assert.ok(get(ev, item.blockedBy), `${item.key} waits on ${item.blockedBy}`);
 });
 
 // ---- smaller rules ----
