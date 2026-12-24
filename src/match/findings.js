@@ -740,6 +740,22 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   }
   for (const a of facilities.filter((x) => x.chow_current_account && !x.duplicate_of_account)) {
     accountInfo.set(a.account_id, { link: 'legacy', role: 'kept for billing', pointsTo: a.chow_current_account, pointsToName: byId.get(a.chow_current_account)?.name ?? '(unknown account)' });
+    // The account it points to was later marked as a duplicate, so it has to follow to the one that was kept.
+    const target = byId.get(a.chow_current_account);
+    const survivor = byId.get(target?.duplicate_of_account);
+    const home = accountInfo.get(survivor?.account_id);
+    if (!survivor || survivor.duplicate_of_account || home?.link !== 'linked') continue;
+    add({
+      facilityKey: home.listingId, facilityName: home.listingName, facilityPlace: `${survivor.billing_city}, ${survivor.billing_state}`, listingId: home.listingId,
+      accountId: a.account_id, accountName: a.name, basis: `This account is kept for billing and points to ${target.name} (${target.account_id}).`,
+      key: `parent|${a.account_id}`, kind: 'parent', stance: 'change',
+      title: 'Kept account points to a duplicate', valueLabels: ['Points to now', 'Record that was kept'],
+      crmValue: `${target.name} (${target.account_id})`, siteValue: `${survivor.name} (${survivor.account_id})`,
+      evidence: [{ tone: 'info', text: `${target.name} (${target.account_id}) is marked as a duplicate of ${survivor.name} (${survivor.account_id}), so it is no longer the current account.` }],
+      effect: `Set chow_current_account on this account to ${survivor.account_id} (${survivor.name}). This account keeps its parent, its status and its billing history.`,
+      action: { type: 'update_account', accountId: a.account_id, set: { chow_current_account: survivor.account_id }, expect: { chow_current_account: target.account_id } },
+      material: ['parent', a.account_id, 'repoint', target.account_id, survivor.account_id],
+    });
   }
 
   // 7. Under the operator in the CRM, absent from its website.

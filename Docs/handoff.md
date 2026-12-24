@@ -64,6 +64,12 @@ The four kinds of work that used to need a second submission are now part of the
 - Saved review: the same 65 decisions, snapshot and runs after opening it with this version. The simulated CRM file is unchanged.
 - No request that creates, updates or deletes was sent to the live CRM.
 
+**Independent code review.** A separate reviewer agent read the submission code in an exported copy. It found nothing that blocks a merge, three defects worth fixing and six minor ones. All nine are fixed, and each has a test that fails on the code before the fix. The three:
+
+- Two accounts kept for billing at the same facility could lead to two new accounts if the CRM did not store the address of the first. The second is now recorded as Not attempted.
+- Sending an interrupted submission again reported success, although some choices were never reached. The page now says how many were not carried out.
+- An account kept for billing could be left pointing at a record that was later marked as a duplicate. Moving that link to the record that was kept is now offered in the same submission.
+
 **Worth knowing**
 
 - Pointing an account kept for billing at an account whose parent is corrected in the same submission is covered by a test only. No facility is in that position today.
@@ -145,7 +151,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 193 tests, 193 pass, 0 fail |
+| Automated tests (`npm test`) | 201 tests, 201 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

@@ -812,7 +812,7 @@ function historyTable(shown) {
         id: `history-${d.id}`, name: d.title, cells: [
           h(when(d.decidedAt)), `${aboutCell(d)}<div class="sub one-line">${h(d.crmValue)} → ${h(d.siteValue)}</div>`,
           `${badge(DECISION[d.decision])} ${outcomeText(OUTCOME[d.applyStatus])}`, h(d.reason || 'No note was written.')], detail: () => historyHtml(d) })), 'inner');
-    const failed = records.some((d) => ['failed', 'not_attempted'].includes(d.applyStatus));
+    const failed = records.some((d) => ['failed', 'not_attempted'].includes(d.applyStatus)) || records.length < (submission?.steps ?? 0);
     return { latest: latest.id, submission, n: records.length, row: { id, name: `${first.reviewName}, ${when(latest.decidedAt)}`, detail: inner, cells: [
       `${h(when(latest.decidedAt))}<div class="sub">${submission ? 'Submission' : 'Individual decisions'}</div>`,
       `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div>`,
@@ -840,7 +840,8 @@ function submittedHtml() {
   const group = (label, tone, list, line) => (list.length ? `<div><b class="label">${badge([label, tone])}</b><ul>${list.map((x) => `<li>${line(x)}</li>`).join('')}</ul></div>` : '');
   const say = (d) => `${h(d.title)}: ${h(chosenAs(d, d.kind)[0])}${d.applyStatus === 'applied' ? ', read back and confirmed' : d.error ? `. ${h(d.error)}` : ''}`;
   const by = (...statuses) => records.filter((d) => statuses.includes(d.applyStatus));
-  const bad = by('failed', 'not_attempted').length;
+  const missing = Math.max(0, (records[0].submission.steps ?? 0) - records.length);
+  const bad = by('failed', 'not_attempted').length + missing;
   const link = S.simulator && by('applied').find((d) => d.accountId)?.accountId;
   return `<div class="submitted${bad ? ' bad' : ''}" role="status">
     <div class="facility-bar"><b>${h(reviewName)}: ${bad ? 'submitted, not everything completed' : 'submitted'}</b><span class="spacer"></span>
@@ -848,6 +849,7 @@ function submittedHtml() {
       <button class="btn small" data-act="show-submission" type="button">View in History</button>
       ${open.length ? `<button class="btn small" data-act="open-review" data-facility="${h(reviewKey)}" type="button">Open this review</button>` : ''}
       <button class="btn small" data-act="dismiss-submission" type="button">Dismiss</button></div>
+    ${missing ? `<p class="notice">This submission was interrupted. ${plural(missing, 'choice')} ${missing === 1 ? 'was' : 'were'} not carried out. What is still open can be chosen again.</p>` : ''}
     <div class="groups">${group('Succeeded', 'ok', by('applied', 'local', 'none', 'not_needed'), say)}${group('Failed', 'bad', by('failed'), say)}${group('Not attempted', 'warn', by('not_attempted'), say)}${group('Not sent', 'warn', by('not_sent'), say)}${group('Still needs review', 'warn', open, (i) => h(i.title))}${group('Unresolved', 'info', unresolved, (i) => `${h(i.title)}: ${accountTag(i.accountId, i.accountName)}`)}${group('Waiting on another change', 'muted', waiting, (i) => `${h(i.title)}: ${h(personOf(i))}. ${h(i.waitingOn)}`)}</div>
   </div>`;
 }
@@ -1150,7 +1152,9 @@ async function submitReview(facility) {
     adopt(out.state);
     ui.submitted = out.submission.id;
     const bad = S.history.filter((d) => isSubmission(out.submission.id)(d) && ['failed', 'not_attempted'].includes(d.applyStatus)).length;
-    toast(bad ? `Submitted. ${bad} of the choices did not complete.` : 'Submitted. Every choice completed.', bad ? 'bad' : '');
+    const { missing } = out.submission;
+    toast(missing ? `This submission was interrupted. ${plural(missing, 'choice')} ${missing === 1 ? 'was' : 'were'} not carried out and can be chosen again.`
+      : bad ? `Submitted. ${bad} of the choices did not complete.` : 'Submitted. Every choice completed.', missing || bad ? 'bad' : '');
   } catch (error) {
     draft.error = error instanceof TypeError ? 'The dashboard server did not answer. Submit again: nothing is carried out twice.' : error.message;
     stale = error.status === 409;

@@ -84,6 +84,8 @@ async function updateAccount(action, crm, ctx) {
 // excludeIds: records that share the name and address on purpose (the account
 // being kept in an ownership change).
 async function findOrCreateAccount(spec, crm, ctx, { excludeIds = [] } = {}) {
+  // An account that was already there may have contacts the last check has not seen.
+  const readContacts = async (id) => ctx.records.contacts.push(...(await crm.listContacts({ account_id: id })).filter((c) => c.account_id === id));
   // 1. A record an earlier attempt of this same approval created.
   for (const { id } of ctx.prior.filter((p) => p.type === 'account')) {
     const earlier = await crm.getAccount(id);
@@ -94,6 +96,7 @@ async function findOrCreateAccount(spec, crm, ctx, { excludeIds = [] } = {}) {
       throw new StaleError(`An earlier attempt already created account ${id}, and the CRM did not store ${wrong.join(', ')} as sent. A second account was not created. The account is now compared with the website like any other record, so what is missing shows as its own item.`);
     }
     ctx.step(`Found the account an earlier attempt created (${id}). A second one was not created.`);
+    await readContacts(id);
     return earlier;
   }
 
@@ -110,6 +113,7 @@ async function findOrCreateAccount(spec, crm, ctx, { excludeIds = [] } = {}) {
   if (twins.length === 1) {
     ctx.step(`Found the account already in the CRM (${twins[0].account_id}). A second one was not created.`);
     ctx.records.accounts.push(twins[0]);
+    await readContacts(twins[0].account_id);
     return twins[0];
   }
 

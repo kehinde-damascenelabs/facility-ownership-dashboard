@@ -140,22 +140,30 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     const id = String(input?.id ?? '');
     if (!/^[\w-]{8,64}$/.test(id)) throw new UserError(400, 'A submission needs its own ID.');
     // The same submission sent twice, for example after a lost answer, is not carried out twice.
-    if (store.decisions(operator.key).some((d) => d.apply_detail?.submission?.id === id)) return { submission: { id, repeated: true } };
-    const { facility, name, keep, note, steps, left } = plan(stateReader(), input);
+    // If it was interrupted, the choices that were not reached are still open, and the answer says how many.
+    const earlier = store.decisions(operator.key).filter((d) => d.apply_detail?.submission?.id === id);
+    if (earlier.length) return { submission: { id, repeated: true, missing: Math.max(0, (earlier[0].apply_detail.submission.steps ?? 0) - earlier.length) } };
+    const { facility, name, keep, answered, note, steps, left } = plan(stateReader(), input);
     const at = new Date().toISOString();
     const done = [];
+    const asChosen = answered === null ? {} : { keep: new Map([[facility, keep]]) };
     for (const step of steps) {
-      const submission = { id, at, facility, name, choice: step.choice, keep, left };
+      const submission = { id, at, facility, name, choice: step.choice, keep, left, steps: steps.length };
       let turn = { item: step.item, blocked: blockedBy(step, done) };
       if (step.item.after) {
         const first = done.find((d) => d.item.key === step.item.after);
         turn = turn.blocked ? { ...turn, item: unsent(step.item) }
-          : realise(step, first.account, stateReader()(keep ? { keep: new Map([[facility, keep]]) } : {}));
+          : realise(step, first.account, stateReader()(asChosen));
+      } else if (step.choice === 'keep' && done.some((d) => d.status === 'applied')) {
+        // Leaving something as it is was decided knowing what else was chosen, so it is
+        // saved as it stands after those changes. Otherwise they would reopen it at once.
+        const now = stateReader()(asChosen).items.find((i) => i.key === step.item.key);
+        if (now && JSON.stringify(now.action) === JSON.stringify(step.item.action)) turn = { ...turn, item: now };
       }
       const log = await carryOut(turn.item, step.decision, note, { submission, blocked: turn.blocked, gone: turn.gone });
-      done.push({ item: step.item, status: log.status, billing: !!log.billing, account: log.account });
+      done.push({ item: step.item, status: log.status, billing: !!log.billing, stale: !!log.stale, created: log.created, account: log.account });
     }
-    return { submission: { id, repeated: false } };
+    return { submission: { id, repeated: false, missing: 0 } };
   });
 
   async function close() {

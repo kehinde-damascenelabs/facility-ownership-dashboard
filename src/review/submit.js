@@ -55,6 +55,8 @@ function resolve(state, now, facility, { answers = {}, keep = null }) {
 
   const pending = { identity, ...(keep !== null ? { keep: new Map([[facility, keep === 'both' ? null : keep]]) } : {}) };
   const then = identity.size || keep !== null ? state(pending) : now;
+  // Confirming a record here is refused when it is already confirmed for another listing.
+  const taken = [...matches.values()].find((i) => answers[i.accountId] === 'same' && then.items.find((x) => x.key === i.key)?.action.type === 'none') ?? null;
   // now    can be chosen by itself
   // with   can be chosen together with the step named in `after`, and is carried
   //        out only once that step is confirmed in the CRM
@@ -64,7 +66,7 @@ function resolve(state, now, facility, { answers = {}, keep = null }) {
   const reliedOn = new Set(present.filter((i) => i.status === 'waiting').map((i) => i.blockedBy));
   const followers = new Map();
   for (const first of present) {
-    if (first.status === 'waiting' || !(creates(first) || reliedOn.has(first.key))) continue;
+    if (first.status === 'waiting' || !(creates(first) || first.kind === 'duplicate' || reliedOn.has(first.key))) continue;
     for (const i of state({ ...pending, after: first }).items) {
       const was = known.get(savedKey(i));
       if (i.reviewKey !== facility || i.status === 'waiting' || followers.has(i.key) || (was && was.status !== 'waiting')) continue;
@@ -81,8 +83,12 @@ function resolve(state, now, facility, { answers = {}, keep = null }) {
     const move = items.find((m) => m.action.type === 'move_contact' && m.action.toAccountId === i.action.accountId && m.crmValue.startsWith(`${i.action.contact.name} (`));
     if (move) i.metBy = move.key;
   }
-  return { matches, items, comparison: then.comparisons[facility] ?? null, keep: { options: options.length > 1 ? options : [], recommended } };
+  return { matches, taken, items, comparison: then.comparisons[facility] ?? null, keep: { options: options.length > 1 ? options : [], recommended } };
 }
+
+const refuseTaken = ({ taken }) => {
+  if (taken) throw new UserError(409, `${taken.accountName} is already confirmed for another community, so it cannot be confirmed for this one as well.`);
+};
 
 export function preview(state, input) {
   if (!isObject(input) || typeof input.facility !== 'string') throw new UserError(400, 'A preview needs a facility.');
@@ -92,16 +98,19 @@ export function preview(state, input) {
   const settled = !Object.keys(answers).length && !now.items.some((i) => i.reviewKey === input.facility) && now.history.some((d) => d.reviewKey === input.facility);
   if (settled) return { facility: input.facility, items: [], comparison: now.comparisons[input.facility] ?? null, keep: { options: [], recommended: null }, whatIf: {}, order: ORDER };
   const seen = resolve(state, now, input.facility, { answers, keep: input.keep ?? null });
+  refuseTaken(seen);
 
   // What each match question would open up, whichever way it is answered.
   const whatIf = {};
   for (const [accountId, item] of seen.matches) {
     const { [accountId]: _own, ...rest } = answers;
     const without = new Set(resolve(state, now, input.facility, { answers: { ...rest, [accountId]: 'unresolved' } }).items.map((i) => i.key));
-    const opened = (answer) => resolve(state, now, input.facility, { answers: { ...rest, [accountId]: answer } }).items
+    const answered = (answer) => resolve(state, now, input.facility, { answers: { ...rest, [accountId]: answer } });
+    const opened = ({ items }) => items
       .filter((i) => !without.has(i.key))
       .map(({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }) => ({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }));
-    whatIf[accountId] = { same: item.action.type === 'none' ? null : opened('same'), different: opened('different') };
+    const same = item.action.type === 'none' ? null : answered('same');
+    whatIf[accountId] = { same: !same || same.taken ? null : opened(same), different: opened(answered('different')) };
   }
   const { items, comparison, keep } = seen;
   return { facility: input.facility, items, comparison, keep, whatIf, order: ORDER };
@@ -119,11 +128,12 @@ export function plan(state, input) {
   const given = input.answers ?? [];
   const picked = input.choices ?? [];
   const note = String(input.note ?? '').trim().slice(0, 2000);
-  if (![...given, ...picked].every(isObject)) throw new UserError(400, 'The choices could not be read.');
+  if (!given.every((a) => isObject(a) && typeof a.accountId === 'string') || !picked.every((c) => isObject(c) && typeof c.key === 'string')) throw new UserError(400, 'The choices could not be read.');
   if (!given.length && !picked.length) throw new UserError(400, 'Nothing was chosen, so there is nothing to submit.');
   if (new Set(given.map((a) => a.accountId)).size !== given.length || new Set(picked.map((c) => c.key)).size !== picked.length) throw new UserError(400, 'The same question was answered twice.');
 
   const seen = resolve(state, state(), facility, { answers: Object.fromEntries(given.map((a) => [a.accountId, a.answer])), keep: answered });
+  refuseTaken(seen);
   const changed = () => new UserError(409, 'The evidence for one of these choices changed since it was shown. Nothing was submitted. Look again and repeat it.');
 
   const steps = [];
@@ -173,7 +183,7 @@ export function plan(state, input) {
   const sent = new Set(updates.map((s) => s.item.key));
   const left = seen.items.filter((i) => undecided(i) && !chosen.has(i.key) && (!i.after || sent.has(i.after)))
     .map(unsent).map((i) => ({ key: i.key, title: i.title, accountId: i.accountId, accountName: i.accountName }));
-  return { facility, name: seen.items[0]?.reviewName ?? '', keep, note, steps: ordered, left };
+  return { facility, name: seen.items[0]?.reviewName ?? '', keep, answered, note, steps: ordered, left };
 }
 
 // A follower was reviewed on an imagined copy. Once the step it relies on is in
@@ -210,8 +220,14 @@ export function blockedBy(step, done) {
   }
   if (step.decision !== 'approve' || step.item.action.type === 'none') return null;
   const failed = done.filter((d) => ['failed', 'not_attempted'].includes(d.status));
-  const billing = failed.find((d) => d.billing && d.item.accountId === step.item.accountId);
+  const billing = failed.find((d) => d.billing && [step.item.accountId, step.item.action.toAccountId].includes(d.item.accountId));
   if (billing) return `The billing rule stopped the parent change on ${billing.item.accountName}, so that account has to be kept as it is.`;
+  // Two accounts kept for billing at one facility lead to the same new account. When
+  // it is not certain how the first attempt to make it ended, there is no second one.
+  if (creates(step.item)) {
+    const first = failed.find((d) => creates(d.item) && (d.created?.length || !d.stale));
+    if (first) return `The new account for this facility was already attempted in "${first.item.change.summary}" on ${first.item.accountName ?? first.item.facilityName}, and that did not complete. A second account was not created.`;
+  }
   if (step.item.kind === 'duplicate') {
     const kept = step.item.action.set.duplicate_of_account;
     const first = failed.find((d) => d.item.accountId === kept && ['parent', 'status'].includes(d.item.kind));

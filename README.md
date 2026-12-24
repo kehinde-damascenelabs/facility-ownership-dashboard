@@ -173,7 +173,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 The checks on its work:
 
-- `npm test` runs 193 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
+- `npm test` runs 201 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
 - The agent drove the dashboard in a browser against the simulated CRM for the named cases.
 - Separate reviewer agents did a code review, a configuration audit and their own comparison from the saved website pages and CRM data. That comparison found no wrong link or value. The code review found two ways a retry or a late billing change could have caused a wrong write. Both are fixed and tested.
 - The two runs agree on 42 differences across 30 linked records.

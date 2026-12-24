@@ -305,10 +305,102 @@ test('an account and an administrator that someone added in the meantime are use
   const theirs = sim.route('POST', new URL('http://x/api/v1/accounts'), spec)[1];
   sim.route('POST', new URL('http://x/api/v1/contacts'), { account_id: theirs.account_id, name: 'Wes New', title: 'Administrator' });
   await app.submitReview(input);
-  assert.deepEqual([outcomes(app)[CREATE], outcomes(app)[`administrator|${theirs.account_id}`]], ['applied', 'applied']);
+  assert.deepEqual([outcomes(app)[CREATE], outcomes(app)[`administrator|${theirs.account_id}`]], ['applied', 'not_needed']);
   assert.equal(writes(sim).filter((r) => r.method === 'POST').length, 0);
   assert.equal([...sim.accounts.values()].filter((a) => a.name === spec.name).length, 1, 'the one already there is used');
   assert.deepEqual(peopleOn(sim, theirs.account_id), [['Wes New', 'Administrator']]);
+});
+
+test('an administrator is not added when the account found already has another one', async (t) => {
+  const { app, sim } = await setup(t);
+  const input = await build(app, WILLOW, RULED_OUT);
+  const spec = (await app.previewReview({ facility: WILLOW, answers: RULED_OUT.answers })).items.find((i) => i.key === CREATE).action.account;
+  const theirs = sim.route('POST', new URL('http://x/api/v1/accounts'), spec)[1];
+  sim.route('POST', new URL('http://x/api/v1/contacts'), { account_id: theirs.account_id, name: 'Jo Other', title: 'Administrator' });
+  await app.submitReview(input);
+  assert.equal(outcomes(app)[`administrator|${theirs.account_id}`], 'not_attempted');
+  assert.deepEqual(peopleOn(sim, theirs.account_id), [['Jo Other', 'Administrator']]);
+});
+
+test('two accounts kept for billing never lead to two new accounts, even when the first is not stored as sent', async (t) => {
+  const { app, sim } = await setup(t, (data) => { data.accounts.push({ ...data.accounts.find((a) => a.account_id === 'A-TIFFIN'), account_id: 'A-TIFFIN-2' }); });
+  const both = { 'parent|A-TIFFIN': 'update', 'parent|A-TIFFIN-2': 'update' };
+  sim.ignoreFields = ['billing_street'];
+  await submit(app, 'bellhaven-of-tiffin', { choices: both });
+  assert.deepEqual(outcomes(app), { 'parent|A-TIFFIN': 'failed', 'parent|A-TIFFIN-2': 'not_attempted' });
+  assert.equal(madeHere(sim).length, 1);
+});
+
+test('an account kept for billing follows when the account it points to is marked as a duplicate', async (t) => {
+  const OWOSSO = 'bellhaven-of-owosso';
+  const { app, sim } = await setup(t, (data) => { data.accounts.push({ ...data.accounts.find((a) => a.account_id === 'A-OWO-1'), account_id: 'A-OWO-H', parent_id: 'P-CEDAR', lifetime_revenue: 500, outstanding_ar: 70 }); });
+  await submit(app, OWOSSO, { choices: { 'parent|A-OWO-H': 'update' } });
+  assert.equal(sim.accounts.get('A-OWO-H').chow_current_account, 'A-OWO-1');
+  await submit(app, OWOSSO, { keep: 'A-OWO-2', note: 'This one has the contract.', choices: { 'duplicate|A-OWO-1': 'update', 'parent|A-OWO-H': 'update' } });
+  assert.equal(sim.accounts.get('A-OWO-1').duplicate_of_account, 'A-OWO-2');
+  assert.deepEqual([sim.accounts.get('A-OWO-H').chow_current_account, sim.accounts.get('A-OWO-H').parent_id], ['A-OWO-2', 'P-CEDAR']);
+});
+
+test('an interrupted submission sent again says what was not carried out', async (t) => {
+  const { app, sim } = await setup(t);
+  const input = await build(app, 'bellhaven-crossings-of-lima', { choices: { 'parent|A-LIMA': 'update', 'phone|A-LIMA': 'update', 'administrator|A-LIMA': 'update' } });
+  const { addDecision } = app.store;
+  let saved = 0;
+  app.store.addDecision = (d) => { if (saved += 1, saved === 2) throw new Error('stopped'); return addDecision(d); };
+  await assert.rejects(app.submitReview(input), /stopped/);
+  app.store.addDecision = addDecision;
+  assert.deepEqual((await app.submitReview(input)).submission, { id: input.id, repeated: true, missing: 2 });
+  assert.deepEqual(statuses(app, 'bellhaven-crossings-of-lima'), { phone: 'open', administrator: 'open' });
+  await submit(app, 'bellhaven-crossings-of-lima', { choices: { 'phone|A-LIMA': 'update', 'administrator|A-LIMA': 'update' } });
+  assert.equal(peopleOn(sim, 'A-LIMA').filter(([name]) => name === 'Lia New').length, 1);
+});
+
+test('what was left as it is stays decided when another change in the same submission alters its evidence', async (t) => {
+  const { app, data } = await setup(t, (d) => { d.accounts.find((a) => a.account_id === 'A-OWO-1').phone = '(555) 099-0000'; d.contacts = d.contacts.filter((c) => !/OWO/.test(c.contact_id)); });
+  assert.ok(data);
+  await submit(app, 'bellhaven-of-owosso', { keep: 'both', note: 'Two licences.', choices: { 'duplicate|A-OWO-2': 'keep', 'phone|A-OWO-1': 'update' } });
+  assert.equal(find(app.getState(), 'duplicate|A-OWO-2').status, 'rejected');
+  assert.equal((await app.runCheckNow('schedule')).summary.newlyOpen, 0);
+});
+
+test('after a billing stop no contact is moved onto that account either', async (t) => {
+  const { app, sim } = await setup(t, (d) => {
+    Object.assign(d.accounts.find((a) => a.account_id === 'A-OWO-2'), { duplicate_of_account: 'A-OWO-1', status: 'Inactive' });
+    d.accounts.find((a) => a.account_id === 'A-OWO-1').parent_id = 'P-HARB';
+  });
+  const input = await build(app, 'bellhaven-of-owosso', { choices: { 'parent|A-OWO-1': 'update', 'contact_move|C-OWO-2': 'update' } });
+  Object.assign(sim.accounts.get('A-OWO-1'), { lifetime_revenue: 900, outstanding_ar: 40 });
+  await app.submitReview(input);
+  assert.deepEqual(outcomes(app), { 'parent|A-OWO-1': 'failed', 'contact_move|C-OWO-2': 'not_attempted' });
+  assert.equal(writes(sim).length, 0);
+});
+
+test('"leave both" replaces an earlier choice of the record to keep, also for a dependent step', async (t) => {
+  const OWOSSO = 'bellhaven-of-owosso';
+  const { app, sim } = await setup(t, (d) => {
+    const one = d.accounts.find((a) => a.account_id === 'A-OWO-1');
+    d.accounts.push({ ...one, account_id: 'A-OWO-H', parent_id: 'P-CEDAR', lifetime_revenue: 500, outstanding_ar: 70 });
+    one.parent_id = 'P-HARB';
+  });
+  sim.failNext({ method: 'PATCH', path: '/api/v1/accounts/A-OWO-1', when: 'before' });
+  await submit(app, OWOSSO, { keep: 'A-OWO-2', note: 'n', choices: { 'duplicate|A-OWO-1': 'update' } });
+  const seen = await app.previewReview({ facility: OWOSSO, keep: 'both' });
+  const link = seen.items.find((i) => i.key === 'parent|A-OWO-H');
+  assert.equal(link.after, 'parent|A-OWO-1');
+  await submit(app, OWOSSO, { keep: 'both', note: 'n', choices: { 'duplicate|A-OWO-2': 'keep', 'parent|A-OWO-1': 'update', 'parent|A-OWO-H': 'update' } });
+  assert.deepEqual([sim.accounts.get('A-OWO-1').parent_id, sim.accounts.get('A-OWO-H').chow_current_account], ['P-BELL', 'A-OWO-1']);
+});
+
+test('a record already confirmed for another community is not offered as this one', async (t) => {
+  const { app } = await setup(t, (d) => {
+    const l = (id) => d.listings.find((x) => x.id === id);
+    const batavia = l('bellhaven-of-batavia');
+    d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-OTHER'), account_id: 'A-SHARED', name: 'Clinic House', billing_street: batavia.street, billing_city: batavia.city, billing_state: batavia.state, billing_zip: batavia.zip, phone: l('bellhaven-at-union-square').phone });
+  });
+  await submit(app, 'bellhaven-at-union-square', { answers: { 'A-SHARED': 'same' } });
+  const seen = await app.previewReview({ facility: 'bellhaven-of-batavia' });
+  assert.equal(seen.whatIf['A-SHARED'].same, null);
+  await assert.rejects(app.previewReview({ facility: 'bellhaven-of-batavia', answers: { 'A-SHARED': 'same' } }), { message: /already/ });
 });
 
 test('a dependent step is carried out only while it is still what was approved', () => {
@@ -447,7 +539,7 @@ test('over HTTP: only from the dashboard page, only for the review on screen, an
   const input = await build(app, WILLOW, { answers: { 'A-WILLOW': 'same' } });
   assert.equal((await post('/api/review/submit', input, {})).status, 403);
   assert.equal((await post('/api/review/submit', { ...input, review: 'rehearsal-1' })).status, 409);
-  for (const body of [null, [], 'text', { facility: 'nope' }, { ...input, answers: 'x' }, { ...input, answers: [null] }, { ...input, answers: [], choices: [] }, { ...input, id: '' }]) {
+  for (const body of [null, [], 'text', { facility: 'nope' }, { ...input, answers: 'x' }, { ...input, answers: [null] }, { ...input, answers: [{ ...input.answers[0], accountId: ['A-WILLOW'] }] }, { ...input, answers: [], choices: [] }, { ...input, id: '' }]) {
     const { status } = await post('/api/review/submit', body);
     assert.ok(status >= 400 && status < 500, `${JSON.stringify(body)} gave ${status}`);
   }
