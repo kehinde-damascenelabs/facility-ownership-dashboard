@@ -24,7 +24,7 @@ export function loadConfig(env = process.env) {
     simStorePath: path.join(path.resolve(env.DATA_DIR || 'data', 'simulator'), 'crm-simulator.json'),
     liveCrm: { baseUrl: env.CRM_API_BASE || '', token: env.CRM_API_TOKEN || '' },
     operator: OPERATORS[DEFAULT_OPERATOR],
-    operators: Object.values(OPERATORS).map((o) => ({ key: o.key, name: o.name })),
+    operators: Object.values(OPERATORS).map((o) => ({ key: o.key, name: o.name, source: true })),
     siteUrl: env[OPERATORS[DEFAULT_OPERATOR].siteUrlEnv] || '',
   };
 }

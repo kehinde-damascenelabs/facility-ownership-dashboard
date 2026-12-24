@@ -5,6 +5,8 @@
 // changes materially the item comes back as open and the old decision is shown
 // as history. That one rule is what makes daily reruns quiet but not blind.
 import { evaluate } from '../match/findings.js';
+import { auditCrm } from '../match/audit.js';
+import { operatorScopes } from './scopes.js';
 import { describeChange } from './changes.js';
 import { imagine } from './imagine.js';
 
@@ -72,7 +74,7 @@ export function statusFor(item, decision, target) {
 // memo: an object shared by calls on the same snapshot, so the part that does
 // not depend on any answer is worked out once.
 export function buildState({ operator, snapshot, decisions, target, pending = {}, memo = {} }) {
-  if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
+  if (!snapshot) return { hasSnapshot: false, items: [], audit: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
   // Decisions made against this CRM come first. One made against another CRM
   // is only shown as history on an item that has no decision here.
   const latest = latestByKey(decisions.filter((d) => !target || d.target === target));
@@ -150,13 +152,32 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
     return 'reconciled';
   };
 
+  // CRM data quality findings are kept apart from the items: they have no action
+  // and take no decision, so nothing that submits a review can reach them.
+  const facilityIds = new Set(evaluation.accounts.map((a) => a.account_id));
+  const parents = snapshot.accounts.filter((a) => !facilityIds.has(a.account_id));
+  const { operators, scopesOf } = operatorScopes({ operator, operatorParentId: evaluation.operatorParentId, accounts: evaluation.accounts, parents });
+  const accountOf = new Map(evaluation.accounts.map((a) => [a.account_id, a]));
+  const audit = auditCrm({ accounts: evaluation.accounts, parents, contacts: snapshot.contacts, items: evaluation.items }).map((f) => {
+    const a = accountOf.get(f.accountIds[0]);
+    const key = a.facilityKey ?? a.listingId ?? `account:${a.account_id}`;
+    const row = items.find((i) => i.reviewKey === key || i.facilityKey === key);
+    return {
+      ...f, scopes: [...new Set(f.accountIds.flatMap((id) => scopesOf(accountOf.get(id))))],
+      ...(row ? { reviewKey: row.reviewKey, reviewName: row.reviewName, reviewPlace: row.reviewPlace }
+        : reviewOf({ facilityKey: key, facilityName: listed.get(key)?.name ?? a.name, facilityPlace: listed.has(key) ? `${listed.get(key).city}, ${listed.get(key).state}` : `${a.billing_city}, ${a.billing_state}` })),
+    };
+  });
+
   return {
     hasSnapshot: true,
+    operators,
+    audit,
     snapshotAt: snapshot.takenAt,
     siteChecks: snapshot.siteChecks,
     items,
     listings: evaluation.listings.map((l) => ({ ...l, review: facilityState(l.id) })),
-    accounts: evaluation.accounts.map((a) => ({ ...a, review: facilityState(a.facilityKey ?? a.listingId ?? `account:${a.account_id}`) })),
+    accounts: evaluation.accounts.map((a) => ({ ...a, scopes: scopesOf(a), review: facilityState(a.facilityKey ?? a.listingId ?? `account:${a.account_id}`) })),
     comparisons: evaluation.comparisons,
     counts: countItems(items, evaluation, perFacility, facilityState),
     // Decisions whose item no longer exists are kept as history, for example a

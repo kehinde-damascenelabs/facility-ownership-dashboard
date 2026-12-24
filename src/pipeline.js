@@ -30,7 +30,9 @@ export async function runCheck({ operator, readSite, crm, store, trigger, target
     evaluate({ operator, ...snapshot });
 
     const before = store.getSnapshot(operator.key);
-    const previousOpen = before ? openKeys(buildState({ operator, snapshot: before, decisions: store.decisions(operator.key), target })) : new Set();
+    const previous = before ? buildState({ operator, snapshot: before, decisions: store.decisions(operator.key), target }) : { items: [], audit: [] };
+    const previousOpen = openKeys(previous);
+    const previousAudit = new Set(previous.audit.map((f) => f.key));
     store.completeRun(runId, operator.key, snapshot, {}, { unlessWrittenAfter: decisionsAtStart });
     const state = buildState({ operator, snapshot: store.getSnapshot(operator.key), decisions: store.decisions(operator.key), target });
     const nowOpen = openKeys(state);
@@ -39,6 +41,9 @@ export async function runCheck({ operator, readSite, crm, store, trigger, target
       items: state.counts.items, open: state.counts.open, unresolved: state.counts.unresolved, waiting: state.counts.waiting,
       // Items that need a decision now and did not before this run.
       newlyOpen: [...nowOpen].filter((k) => !previousOpen.has(k)).length,
+      // CRM data quality findings, which are to be verified and not decided.
+      audit: state.audit.length,
+      newAudit: state.audit.filter((f) => !previousAudit.has(f.key)).length,
       firstRun: !before,
     };
     store.setRunSummary(runId, summary);
