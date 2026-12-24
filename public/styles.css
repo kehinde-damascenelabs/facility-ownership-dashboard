@@ -126,6 +126,8 @@ table.queue col.c-change { width: 18%; }
 table.queue col.c-outcome { width: 17%; }
 table.queue col.c-verify { width: 25%; }
 table.queue col.c-reason { width: 34%; }
+table.queue col.c-field { width: 26%; }
+table.queue col.c-choice { width: 24%; }
 /* The table inside an account row: the findings or decisions of that account. */
 table.queue.inner { min-width: 0; }
 .tablewrap table.queue tr.detail > td > .tablewrap { border: 0; border-left: 1px solid var(--line); border-radius: 0; }
@@ -140,14 +142,12 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .facility-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px 0; }
 .facility-bar .spacer { flex: 1; }
 .label { display: block; margin: 8px 0 3px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.decided .label, .decide .label { margin-top: 0; }
+.decided .label { margin-top: 0; }
 .notes { margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .notes li { padding: 2px 0; overflow-wrap: anywhere; }
 .item { padding: 12px 14px; border-bottom: 1px solid var(--line-soft); display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; }
 .item:last-child { border-bottom: 0; }
 .item h4 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.status-line { margin: 0 0 8px; }
-.status-line b { color: var(--ink); font-weight: 600; }
 .values { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 8px; }
 .value { border: 1px solid var(--line-soft); border-radius: 6px; padding: 6px 9px; background: var(--raised); overflow-wrap: anywhere; }
 .value small { display: block; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
@@ -164,14 +164,40 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .caveat, .notice { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .notice { background: var(--warn-bg); color: var(--warn); padding: 6px 10px; border-radius: 6px; }
 .notice.bad { background: var(--bad-bg); color: var(--bad); }
-.decide textarea { width: 100%; min-height: 54px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
-.decide .buttons { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-.decide .error { color: var(--bad); font-size: 12.5px; margin-top: 4px; }
+/* One facility's review: evidence, questions, field choices, and what submitting does. */
+.review { padding: 10px 14px 14px; }
+.review > .compare { margin-top: 4px; }
+.review p { margin: 4px 0 8px; }
+.question { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.question h5 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.question .compare { margin: 8px 0; }
+.question ul { margin: 2px 0 4px; padding-left: 18px; font-size: 13px; }
+.question ul.why, .question ul.notes { padding-left: 0; }
+.ifs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 8px 0; padding: 4px 10px 8px; background: var(--raised); border-radius: 6px; }
+.opts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.opts.stacked { flex-direction: column; gap: 4px; margin-top: 0; }
+.opt { display: flex; align-items: baseline; gap: 7px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.opt:hover { border-color: var(--line-strong); }
+.opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.opt small { display: block; color: var(--muted); }
+.opts.stacked .opt { padding: 3px 8px; }
+.why-box { padding: 4px 14px 12px; }
+.submit { border-color: var(--accent); }
+.plan { margin: 0 0 8px; padding-left: 20px; font-size: 13.5px; }
+.plan li { padding: 2px 0; overflow-wrap: anywhere; }
+.needed { text-transform: none; letter-spacing: 0; }
+.review textarea { width: 100%; min-height: 54px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.review .buttons { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.review .error { color: var(--bad); font-size: 12.5px; margin: 4px 0; }
+/* What the latest submission came to. */
+.submitted { margin-bottom: 12px; padding-bottom: 10px; border: 1px solid var(--ok); border-radius: var(--radius); background: var(--panel); }
+.submitted.bad { border-color: var(--bad); }
+.submitted a { color: var(--accent); font-size: 12.5px; }
+.submitted .groups { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 0 14px; }
+.submitted ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
 .decided { font-size: 13px; }
 .decided .reason { margin: 4px 0; padding: 6px 9px; background: var(--raised); border-radius: 6px; overflow-wrap: anywhere; }
 .steps { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
-.done-line { padding: 8px 14px; margin-bottom: 8px; border-radius: 6px; font-size: 13px; background: var(--ok-bg); color: var(--ok); }
-.done-line a { color: inherit; }
 
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 20; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(980px, 94vw); background: var(--panel); z-index: 21; box-shadow: -12px 0 32px var(--shadow); overflow: auto; padding: 18px 22px 40px; }
@@ -196,6 +222,6 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .toast.bad { background: var(--bad); }
 
 @media (max-width: 1000px) {
-  .item { grid-template-columns: 1fr; }
+  .item, .ifs { grid-template-columns: 1fr; }
   .run-result { text-align: left; }
 }
