@@ -25,7 +25,10 @@ Written 23 December 2026. This is the state of the independent implementation an
 | `4b48030` fix: close the write-path and matching gaps found by independent review | First code review and configuration audit |
 | `51506e4` chore: harden the schedule wrapper, ignore rules and line endings | |
 | `1202b5f` fix: close the edge cases found by the second independent review | Second code review |
-| the commit that carries this file | Final documents |
+| `0937546` docs: record the second review, final counts and the handoff | Final documents, including the first version of this file |
+| `0dbdde4` style: give the dashboard a little more side space | One shared side margin for the header, the tab bar and the page, 20px on a phone and up to 56px on a wide window |
+| `a9f1f6b` feat: split "Possible match" into two Website link statuses | **Unconfirmed match** and **Relationship unverified**, each with its own reason, in the table, the filter and the comparison view. Display only, so saved rulings still stand |
+| `2e5c8f8` style: switch the dashboard to a dark gray theme | Dark gray page with lighter surfaces. Colours only |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
