@@ -72,8 +72,7 @@ const KIND = {
   administrator: 'Administrator', care: 'Care type', status: 'Status', contact_move: 'Contact', possible_match: 'Possible match',
   not_listed: 'Not on website', possible_successor: 'Possible new operator',
   unconfirmed: ACCOUNT_LINK.unconfirmed[0], unverified: ACCOUNT_LINK.unverified[0],
-  inactive_balance: 'Billing verification', missing_parent: 'No parent company', missing_contact: 'No contact',
-  two_administrators: 'Two administrators', shared_email: 'Shared email',
+  inactive_balance: 'Billing verification', missing_contact: 'No contact',
 };
 // The two kinds of work in the Review Queue. One compares a website with the
 // CRM and takes a decision. The other looks at the CRM alone and is to verify.

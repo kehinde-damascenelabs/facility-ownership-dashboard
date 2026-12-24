@@ -39,27 +39,25 @@ test('an inactive account with an outstanding balance is high priority and propo
   for (const f of state.audit) assert.ok(!('action' in f) && !('fingerprint' in f), 'a finding has nothing to approve');
 });
 
-test('a missing parent or contact is a gap, more pressing when there is money involved', async (t) => {
+test('an active account with no contact is a gap, more pressing when there is money involved', async (t) => {
   const { state } = await check(t, (d) => {
     d.accounts.push(
-      extra('A-ALONE', 'Quarry Hill', { parent_id: '', parent_name: '', lifetime_revenue: 500 }),
-      extra('A-QUIET', 'Quarry Brook', { parent_id: '', parent_name: '' }),
+      extra('A-EARNS', 'Quarry Hill', { lifetime_revenue: 500 }),
+      extra('A-OWES', 'Quarry Brook', { outstanding_ar: 300 }),
       extra('A-LEFT', 'Quarry Lake'),
       extra('A-SHUT', 'Quarry Glen', { status: 'Inactive' }),
     );
     d.contacts.push(person('C-LEFT', 'A-LEFT', 'Gone Now', 'Administrator', { is_active: false }));
   });
-  assert.deepEqual(keys(state, 'missing_parent').sort(), ['audit|missing_parent|A-ALONE', 'audit|missing_parent|A-QUIET']);
-  assert.deepEqual(['A-ALONE', 'A-QUIET'].map((id) => of(state, 'missing_parent', id).priority), ['medium', 'low']);
-  assert.equal(of(state, 'missing_parent', 'A-ALONE').signal, 'gap');
+  assert.deepEqual(['A-EARNS', 'A-OWES', 'A-LEFT'].map((id) => of(state, 'missing_contact', id).priority), ['medium', 'medium', 'low']);
+  assert.equal(of(state, 'missing_contact', 'A-EARNS').signal, 'gap');
   assert.match(of(state, 'missing_contact', 'A-LEFT').evidence[0].text, /None of its 1 contact is active/);
   assert.equal(of(state, 'missing_contact', 'A-SHUT'), undefined, 'an inactive account needs no contact');
 });
 
 test('what the website review already asks is not asked again', async (t) => {
-  const { app, state } = await check(t, (d) => { d.accounts.find((a) => a.account_id === 'A-LIMA').parent_id = ''; d.contacts = d.contacts.filter((c) => c.contact_id !== 'C-LIMA'); });
-  assert.ok(state.items.some((i) => i.key === 'parent|A-LIMA') && state.items.some((i) => i.key === 'administrator|A-LIMA'));
-  assert.equal(of(state, 'missing_parent', 'A-LIMA'), undefined);
+  const { app, state } = await check(t, (d) => { d.contacts = d.contacts.filter((c) => c.contact_id !== 'C-LIMA'); });
+  assert.ok(state.items.some((i) => i.key === 'administrator|A-LIMA'));
   assert.equal(of(state, 'missing_contact', 'A-LIMA'), undefined);
   assert.equal(of(state, 'missing_contact', 'A-TIFFIN'), undefined, 'the ownership change says what happens to it');
   await decide(app, 'parent|A-TIFFIN', 'approve');
@@ -88,18 +86,18 @@ test('a name, or a contact on an inactive account, is no reason for a finding', 
   for (const key of ['care|A-GOSHEN', 'parent|A-LIMA']) assert.ok(state.items.some((i) => i.key === key), key);
 });
 
-test('contacts: two administrators, one email for two people', async (t) => {
+test('a blank parent, several administrators and a shared email address are no reason for a finding', async (t) => {
   const { state } = await check(t, (d) => {
+    d.accounts.push(extra('A-ALONE', 'Quarry Hill', { parent_id: '', parent_name: '' }));
     d.contacts.push(
-      person('C-TWO', 'A-UNION', 'Second Admin', 'Administrator'),
-      person('C-E1', 'A-OTHER', 'Dana One', 'Nurse', { email: 'd@example.com' }), person('C-E2', 'A-UNION', 'Drew Two', 'Nurse', { email: 'D@example.com ' }),
-      person('C-E3', 'A-MAPLE', 'Sam Same', 'Nurse', { email: 's@example.com' }), person('C-E4', 'A-UNION', 'Sam Same', 'Nurse', { email: 's@example.com' }),
+      person('C-ONE', 'A-ALONE', 'First Admin', 'Administrator', { email: 'office@example.com' }),
+      person('C-TWO', 'A-ALONE', 'Second Admin', 'Administrator', { email: 'office@example.com' }),
     );
+    d.accounts.find((a) => a.account_id === 'A-LIMA').parent_id = '';
   });
-  assert.deepEqual(keys(state, 'two_administrators'), ['audit|two_administrators|A-UNION']);
-  assert.deepEqual(keys(state, 'shared_email'), ['audit|shared_email|C-E1+C-E2'], 'the same person at two facilities may share an address');
-  assert.deepEqual(of(state, 'shared_email', 'C-E1+C-E2').accountIds.sort(), ['A-OTHER', 'A-UNION']);
-  assert.ok(!JSON.stringify(state.audit).includes('@'), 'the address itself is not repeated');
+  assert.deepEqual(state.audit.filter((f) => f.accountIds.includes('A-ALONE')), []);
+  assert.deepEqual([...new Set(state.audit.map((f) => f.kind))], ['missing_contact']);
+  assert.ok(state.items.some((i) => i.key === 'parent|A-LIMA'), 'the website still says who the parent of a listed facility is');
 });
 
 test('a figure the CRM leaves out is not shown as a zero', async (t) => {
