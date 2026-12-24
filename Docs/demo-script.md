@@ -25,6 +25,8 @@ Before each new take, stop the dashboard and run:
 npm run sim:reset
 ```
 
+**Reset review** in the dashboard also gives a clean rehearsal without restarting, and leaves your saved review alone. It starts with the check already done, so the empty-dashboard opening (0:00 and 0:12) does not apply to it.
+
 Keep the terminal and the `.env` file off screen. The token must not appear in the recording.
 
 Open http://127.0.0.1:4320. The header should read "No check has run yet. Press Run Check." Beside "Simulated CRM" it shows when the local copy was taken from the real CRM.

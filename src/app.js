@@ -68,11 +68,12 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     };
   }
 
-  // The same function runs for the Run Check button and for the schedule.
-  const runCheckNow = (trigger) => exclusive(async () => {
+  // The same function runs for the Run Check button and for the schedule. A
+  // rehearsal passes readSite to start from the website as already read.
+  const runCheckNow = (trigger, { readSite = null } = {}) => exclusive(async () => {
     if (sim && !sim.isSeeded) return { status: 'failed', error: 'The simulated CRM is empty. Run "npm run sim:seed" once to copy the CRM into it (read-only).' };
-    const readSite = () => SCRAPERS[operator.scraper]({ baseUrl: config.siteUrl, ...(fetchText ? { fetchText } : {}) });
-    return runCheck({ operator, readSite, crm, store, trigger, target: config.target });
+    const scrape = () => SCRAPERS[operator.scraper]({ baseUrl: config.siteUrl, ...(fetchText ? { fetchText } : {}) });
+    return runCheck({ operator, readSite: readSite || scrape, crm, store, trigger, target: config.target });
   });
 
   const decide = (input) => exclusive(async () => {

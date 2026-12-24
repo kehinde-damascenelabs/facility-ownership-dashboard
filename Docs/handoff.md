@@ -40,6 +40,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: show a progress bar while a check runs (after the Review Queue views commit) | A pulsing bar beside the status from the click until the check finishes or fails, with the last result still shown; still under reduced motion. Display only |
 | feat: group review decisions by CRM account (after the progress bar commit) | All items, History and a new Applied to CRM view have one expandable row per account ID; findings with no account stay under their listing. Applied to CRM shows each change before and after with its read-back. Filters apply to items before grouping. Display only: matching and saved decisions are unchanged |
 | feat: group Approved by account (after the account grouping commit) | The separate Applied to CRM view is gone. Approved has one row per account with Status and Decision columns; Applied to CRM is one of its statuses, filterable. Display only |
+| feat: add Reset review and Return to saved review (after the Approved grouping commit) | Simulator only. A rehearsal is a second copy of the simulated CRM and an empty decision database in `data/simulator/rehearsals/`; the saved review is only read. The dashboard starts on the saved review. A page drawn for one review cannot record in another |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
@@ -79,7 +80,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 153 tests, 153 pass, 0 fail |
+| Automated tests (`npm test`) | 159 tests, 159 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

@@ -20,8 +20,10 @@ const newId = (prefix) => prefix + randomBytes(12).toString('hex').toUpperCase()
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 export class CrmSimulator {
-  constructor({ storePath = null } = {}) {
+  // label tells a second copy apart from the first on its browser page.
+  constructor({ storePath = null, label = '' } = {}) {
     this.storePath = storePath;
+    this.label = label;
     this.accounts = new Map();
     this.contacts = new Map();
     this.baseline = { accounts: [], contacts: [] };
@@ -41,9 +43,10 @@ export class CrmSimulator {
   get isSeeded() { return this.accounts.size > 0; }
 
   // Replace everything with a fresh copy of CRM data.
-  seed({ accounts, contacts }) {
+  // takenAt is given when the copy is older than this moment.
+  seed({ accounts, contacts }, takenAt = new Date().toISOString()) {
     this.baseline = structuredClone({ accounts, contacts });
-    this.seededAt = new Date().toISOString();
+    this.seededAt = takenAt;
     this.reset();
   }
 
@@ -249,7 +252,7 @@ export class CrmSimulator {
       th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#5b6475;background:#fafbfc}
       .chg{background:#fff7d6}.tag{display:inline-block;background:#ffd84d;border-radius:4px;padding:0 6px;font-size:11.5px;margin-left:6px}
       a{color:#3b2f63}dl{display:grid;grid-template-columns:220px 1fr;gap:6px 14px;background:#fff;padding:16px;margin:12px 0}dt{color:#5b6475}dd{margin:0}
-    </style></head><body><header><b>Simulated CRM browser</b><span>Local copy for rehearsal. Seeded ${esc(this.seededAt ?? 'never')}. Highlighted rows were changed here, not in the real CRM.</span></header><main>${body}</main></body></html>`;
+    </style></head><body><header><b>Simulated CRM browser${this.label ? ` (${esc(this.label)})` : ''}</b><span>Local copy for rehearsal. Seeded ${esc(this.seededAt ?? 'never')}. Highlighted rows were changed here, not in the real CRM.</span></header><main>${body}</main></body></html>`;
 
     const detail = url.pathname.match(/^\/account\/([^/]+)$/);
     if (detail) {

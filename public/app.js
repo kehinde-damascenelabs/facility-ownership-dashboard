@@ -77,7 +77,7 @@ const ui = {
   tables: {},
   queue: { show: 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set() },
   drafts: new Map(), errors: new Map(), busy: new Set(), confirmAll: null, justDone: [],
-  drawer: null, running: false, runError: null,
+  drawer: null, running: false, runError: null, switching: null, confirmReset: false,
 };
 
 async function api(path, body) {
@@ -85,7 +85,7 @@ async function api(path, body) {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `The request failed (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `The request failed (${res.status}).`), { status: res.status });
   return data;
 }
 
@@ -97,6 +97,50 @@ function toast(message, tone = '') {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+
+// ---------- saved review and rehearsal ----------
+
+// Takes a newly read state. When it belongs to another review, whatever was half
+// done on screen belongs to the one left behind, and is dropped.
+function adopt(state) {
+  if (S && state.review.id !== S.review.id) {
+    ui.drafts.clear();
+    ui.errors.clear();
+    ui.justDone = [];
+    ui.confirmAll = null;
+    ui.confirmReset = false;
+    ui.drawer = null;
+    ui.runError = null;
+    // A rehearsal opens on the items there are to decide.
+    ui.queue = { show: state.review.rehearsal ? 'needs' : 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set() };
+  }
+  S = state;
+}
+
+// to is 'reset', which starts a rehearsal, or 'return', which leaves it.
+async function switchReview(to) {
+  if (ui.switching || ui.running || ui.busy.size) return;
+  // Starting over throws away the decisions of the rehearsal on screen.
+  if (to === 'reset' && S.review.rehearsal && S.history.length && !ui.confirmReset) {
+    ui.confirmReset = true;
+    render();
+    setTimeout(() => { if (ui.confirmReset) { ui.confirmReset = false; render(); } }, 5000);
+    return;
+  }
+  ui.confirmReset = false;
+  ui.switching = to;
+  render();
+  try {
+    const out = await api(`/api/review/${to}`, {});
+    adopt(out.state);
+    if (to === 'reset') ui.tab = 'queue';
+    toast(to === 'reset' ? `Rehearsal ready: ${S.counts.open} need a decision, ${S.counts.waiting} waiting.` : 'Back on your saved review.');
+  } catch (error) {
+    toast(error instanceof TypeError ? 'The dashboard server did not answer. Check that it is running.' : error.message, 'bad');
+  }
+  ui.switching = null;
+  render();
 }
 
 // ---------- header ----------
@@ -116,7 +160,10 @@ function lastResult() {
   if (run.status === 'ok' && run.summary) {
     const s = run.summary;
     const site = s.site ?? {};
-    return { html: `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)}) · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting` };
+    const lead = run.trigger === 'reset'
+      ? `<b>Rehearsal prepared</b> ${h(when(run.finished_at))} from the website as your saved review last read it`
+      : `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)})`;
+    return { html: `${lead} · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting` };
   }
   return { html: 'A check is running…' };
 }
@@ -140,10 +187,16 @@ function renderHeader() {
   const mode = $('#mode');
   mode.className = `mode ${S.mode.key}`;
   mode.title = S.mode.detail;
-  mode.innerHTML = h(S.mode.label) + (S.simulator ? `${S.simulator.seededAt ? `<span class="seeded" title="When the local copy was taken from the real CRM. Changes made in the real CRM since then are not in it.">copied ${h(when(S.simulator.seededAt))}</span>` : ''}<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
+  mode.innerHTML = h(S.mode.label) + (S.review.rehearsal ? ' · <b>rehearsal</b>' : '') + (S.simulator ? `${S.simulator.seededAt ? `<span class="seeded" title="When the local copy was taken from the real CRM. Changes made in the real CRM since then are not in it.">copied ${h(when(S.simulator.seededAt))}</span>` : ''}<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
 
   renderRunStatus();
-  $('#runBtn').disabled = ui.running;
+  $('#runBtn').disabled = ui.running || !!ui.switching;
+  const reset = $('#resetBtn');
+  reset.hidden = !S.review.canReset;
+  reset.disabled = $('#returnBtn').disabled = ui.running || !!ui.switching || !!ui.busy.size;
+  reset.textContent = ui.switching === 'reset' ? 'Preparing…' : ui.confirmReset ? 'Confirm: discard rehearsal' : 'Reset review';
+  $('#rehearsal').hidden = !S.review.rehearsal;
+  document.title = S.review.rehearsal ? 'Rehearsal · Facility ownership review' : 'Facility ownership review';
   $('#runBtn').textContent = ui.running ? 'Checking…' : 'Run Check';
 
   $('#countAccounts').textContent = S.hasSnapshot ? S.accounts.length : '';
@@ -765,14 +818,15 @@ async function runCheck() {
   ui.runError = null;
   render();
   try {
-    const out = await api('/api/run', {});
-    S = out.state;
+    const out = await api('/api/run', { review: S.review.id });
+    adopt(out.state);
     if (out.result.status === 'ok') toast(`Check finished: ${out.result.summary.open} need a decision, ${out.result.summary.newlyOpen} new in this check.`);
     else toast(`Check ${out.result.status}: ${out.result.error} Nothing was changed.`, 'bad');
   } catch (error) {
     // fetch itself fails with a TypeError when nothing answers.
     ui.runError = error instanceof TypeError ? 'The dashboard server did not answer. Check that it is running, then press Run Check again.' : error.message;
     toast(ui.runError, 'bad');
+    if (error.status === 409) adopt(await api('/api/state'));
   }
   ui.running = false;
   render();
@@ -780,15 +834,17 @@ async function runCheck() {
 
 async function decide(key, decision) {
   const item = S.items.find((i) => i.key === key);
-  if (!item || ui.busy.has(key)) return false;
+  if (!item || ui.busy.has(key) || ui.switching) return false;
+  const review = S.review.id;
+  let moved409 = false;
   const reason = (ui.drafts.get(key) ?? (item.status === 'apply_failed' ? item.decision?.reason ?? '' : '')).trim();
   ui.errors.delete(key);
   ui.busy.add(key);
   render();
   let ok = false;
   try {
-    const out = await api('/api/decide', { key, fingerprint: item.fingerprint, decision, reason });
-    S = out.state;
+    const out = await api('/api/decide', { key, fingerprint: item.fingerprint, decision, reason, review });
+    adopt(out.state);
     ui.drafts.delete(key);
     ui.drafts.delete(`edit:${key}`);
     ok = out.apply.status !== 'failed';
@@ -802,8 +858,11 @@ async function decide(key, decision) {
     else toast(decision === 'approve' ? 'Recorded. No CRM change was involved.' : decision === 'reject' ? 'Rejected and recorded with your reason.' : 'Marked unresolved with your reason.');
   } catch (error) {
     ui.errors.set(key, error.message);
+    moved409 = error.status === 409;
+    if (moved409) toast(error.message, 'bad');
   }
   ui.busy.delete(key);
+  if (moved409) await refresh();
   render();
   return ok;
 }
@@ -879,6 +938,7 @@ document.addEventListener('click', (event) => {
     else if (act === 'edit-decision') ui.drafts.set(`edit:${el.dataset.key}`, '1');
     else if (act === 'decide') { decide(el.dataset.key, el.dataset.decision); return; }
     else if (act === 'approve-all') { approveAll(el.dataset.facility); return; }
+    else if (act === 'reset-review' || act === 'return-review') { switchReview(act === 'reset-review' ? 'reset' : 'return'); return; }
   }
   render();
 });
@@ -965,12 +1025,12 @@ for (const tab of document.querySelectorAll('.tabs button')) tab.addEventListene
 // A scheduled check may have run while this page sat open. Pick up its result
 // when the window is looked at again, unless a check or a decision is in flight.
 async function refresh() {
-  if (ui.running || ui.busy.size) return;
+  if (ui.running || ui.busy.size || ui.switching) return;
   try {
     const fresh = await api('/api/state');
     // A newer check than the one on screen answers the question a lost request left open.
     if (fresh.latestRun?.id !== S.latestRun?.id) ui.runError = null;
-    S = fresh;
+    adopt(fresh);
     render();
   } catch { /* the next action reports the problem */ }
 }

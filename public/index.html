@@ -17,9 +17,15 @@
     </div>
     <div class="run">
       <div id="runResult" class="run-result" role="status" aria-live="polite"></div>
+      <button id="resetBtn" class="btn" type="button" data-act="reset-review" hidden>Reset review</button>
       <button id="runBtn" class="btn primary" type="button">Run Check</button>
     </div>
   </header>
+
+  <div id="rehearsal" class="rehearsal" role="status" hidden>
+    <span><b>Rehearsal.</b> A practice copy that starts from the simulated CRM before any decision. It has its own History. Your saved review is not changed.</span>
+    <button id="returnBtn" class="btn small" type="button" data-act="return-review">Return to saved review</button>
+  </div>
 
   <nav class="tabs" role="tablist" aria-label="Views">
     <button role="tab" data-tab="accounts" type="button">CRM Accounts <span class="count" id="countAccounts"></span></button>

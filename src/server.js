@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, settingsAreUsable } from './config.js';
 import { createApp, UserError } from './app.js';
+import { createReviews } from './reviews.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
@@ -24,7 +25,8 @@ async function readJson(req) {
   }
 }
 
-export function createServer(app) {
+// app is the saved review. reviews decides which review a request is for.
+export function createServer(app, reviews = createReviews(app)) {
   return http.createServer(async (req, res) => {
     const send = (status, body, type = 'application/json; charset=utf-8') => {
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -36,17 +38,21 @@ export function createServer(app) {
       const host = (req.headers.host ?? '').split(':')[0];
       if (!['127.0.0.1', 'localhost'].includes(host)) return send(403, { error: 'This dashboard only answers on this computer.' });
 
-      if (req.method === 'GET' && url.pathname === '/api/state') return send(200, app.getState());
+      if (req.method === 'GET' && url.pathname === '/api/state') return send(200, reviews.getState());
 
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         // A page on another website cannot set this header without permission,
         // which keeps a stray link from recording a decision.
         if (req.headers['x-requested-with'] !== 'dashboard') return send(403, { error: 'Request not accepted.' });
         const body = await readJson(req);
-        if (url.pathname === '/api/run') return send(200, { result: await app.runCheckNow('manual'), state: app.getState() });
+        if (url.pathname === '/api/run') return send(200, { result: await reviews.runCheckNow('manual', body?.review), state: reviews.getState() });
         if (url.pathname === '/api/decide') {
-          const result = await app.decide(body);
-          return send(200, { ...result, state: app.getState() });
+          const result = await reviews.decide(body);
+          return send(200, { ...result, state: reviews.getState() });
+        }
+        if (url.pathname === '/api/review/reset' || url.pathname === '/api/review/return') {
+          await (url.pathname.endsWith('reset') ? reviews.reset() : reviews.returnToSaved());
+          return send(200, { state: reviews.getState() });
         }
         return send(404, { error: 'Not found.' });
       }
@@ -69,7 +75,8 @@ async function main() {
   const config = loadConfig();
   if (!settingsAreUsable(config)) return 1;
   const app = await createApp(config);
-  const server = createServer(app);
+  const reviews = createReviews(app);
+  const server = createServer(app, reviews);
 
   // Closing properly on Ctrl+C lets the database finish what it was writing.
   let closing = false;
@@ -78,6 +85,7 @@ async function main() {
     closing = true;
     server.close();
     server.closeAllConnections?.();
+    await reviews.close().catch(() => {});
     await app.close().catch(() => {});
   };
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, shutDown);

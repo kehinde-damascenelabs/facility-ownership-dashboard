@@ -23,6 +23,8 @@ Three tabs, in this order:
 
 Tables can be searched and filtered from the column headers. Active filters show as chips, and one button clears them. A side-by-side comparison opens from any row. **Run Check** and the result of the latest check stay in the header.
 
+With the simulated CRM, the dashboard opens on your saved review. **Reset review** opens a rehearsal: a separate copy of the simulated CRM as it was seeded, with an empty History, where every finding can be decided again. It is labelled across the top. **Return to saved review** goes back; the saved CRM values, decisions and History are not changed by anything done in a rehearsal. A rehearsal is kept under `data/simulator/rehearsals/` until the next reset, and the dashboard always starts on the saved review.
+
 ## Run it
 
 Needs Node.js 24 or later. There are no packages to install.
@@ -105,7 +107,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 What checked the agent's work:
 
-- **Automated tests** (`npm test`, 153 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
+- **Automated tests** (`npm test`, 159 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
 - **The real data.** The agent drove the dashboard in a browser against the simulated CRM for the named cases, and every applied change was read back.
 - **A cross-check between the two runs.** The first run's audit counted 42 differences across 30 linked records. The second engine, written separately, arrives at the same numbers.
 - **Separate reviewer agents** that had not seen the reasoning: a code review, a configuration audit, and an independent re-derivation of the differences from the saved website pages and CRM data. The re-derivation found no wrong link and no wrong value. The code review found two ways a retry or a late change in billing could have produced a wrong write; both were fixed and tested, and the whole review was then recorded again on the fixed code. What each review raised is in the decision log.
