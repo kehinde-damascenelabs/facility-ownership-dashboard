@@ -16,7 +16,15 @@ The operator's website is the best public statement of what it runs today, so I 
 
 The dashboard has three tabs:
 
-1. **CRM Accounts** lists every facility account. It shows whether each record is linked to a website listing and, separately, whether its fields agree. A record can be the right building and still be wrong.
+The **Operator** menu at the top sets what they show:
+
+- **Bellhaven Senior Living** has a website connected. It covers the accounts filed under Bellhaven and any account that evidence ties to it, whoever it's filed under.
+- **Every other parent company in the CRM**, and **No operator** for accounts with no parent, show their own accounts. No website is connected for them, so nothing is compared with one.
+- **All operators** shows every facility account once, with every finding.
+
+The tabs:
+
+1. **CRM Accounts** lists the facility accounts. For Bellhaven it shows whether each record is linked to a website listing and, separately, whether its fields agree. A record can be the right building and still be wrong.
 2. **Source Listings** lists every community read from the website and the account it is linked to.
 3. **Review Queue** has one row for each facility. Open it to answer every question about that facility and submit the answers together. Each choice still gets its own result. Accounts are always shown with their CRM ID, so two with the same name stay separate.
 
@@ -87,6 +95,20 @@ For an account filed under the wrong parent, the tool checks two billing fields:
 Lima has revenue but no unpaid balance, so its parent is corrected in place. Tiffin has both, so the old account is kept and a new one is created. If the correct account already exists, the tool links to it and creates nothing. The open review shows both figures beside the proposed change, so you can decide without opening the full comparison. The tool reads the billing fields again at the moment of writing and stops if they no longer fit.
 
 Duplicates are never merged or deleted. The extra record gets `duplicate_of_account` and the status Inactive.
+
+### CRM data quality findings
+
+The queue has two types of work. **Source reconciliation** compares the website with the CRM and takes a decision. **CRM data quality** looks at the CRM records alone, for every operator. Each of those findings shows its evidence, a priority and what would confirm it. None has an Update button, so none can change the CRM.
+
+| Finding | Priority | How far to trust it |
+| --- | --- | --- |
+| Inactive with an outstanding balance | High | Two records conflict. Billing has to confirm it |
+| Inactive with an active contact, or two active administrators | Medium | Two records conflict |
+| No parent company, or an active account with no contact | Medium if the account has revenue or a balance, otherwise low | A gap. A blank isn't an error by itself |
+| Two people sharing one email address | Low | It may be wrong for one of them |
+| Care type or parent suggested by the name | Low | A weak signal. Names often outlive a change of service or owner |
+
+A question the website already raises isn't asked a second time here. The findings are worked out again at each check and never stored, so a rerun shows the same list.
 
 ## Reviewing a proposed change
 
@@ -173,7 +195,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 The checks on its work:
 
-- `npm test` runs 201 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
+- `npm test` runs 212 tests of the matching rules, the CRM data quality rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
 - The agent drove the dashboard in a browser against the simulated CRM for the named cases.
 - Separate reviewer agents did a code review, a configuration audit and their own comparison from the saved website pages and CRM data. That comparison found no wrong link or value. The code review found two ways a retry or a late billing change could have caused a wrong write. Both are fixed and tested.
 - The two runs agree on 42 differences across 30 linked records.
@@ -189,8 +211,8 @@ The [decision log](Docs/decision-log.md) has each finding and where the two runs
 | --- | --- |
 | `src/site/` | Reads the operator's website |
 | `src/crm/` | CRM client (writes blocked unless switched on) and the simulated CRM |
-| `src/match/` | Text clean-up, the matching rule and the review items |
-| `src/review/` | Decision storage, item status, the facility review and submission, and the code that applies a change |
+| `src/match/` | Text clean-up, the matching rule, the review items and the CRM data quality rules |
+| `src/review/` | Decision storage, operator scopes, item status, the facility review and submission, and the code that applies a change |
 | `src/pipeline.js` | Run Check |
 | `src/reviews.js` | Reset review and Return to saved review |
 | `src/server.js`, `public/` | The dashboard |

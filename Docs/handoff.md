@@ -51,6 +51,30 @@ The tests pass on an exported copy of each of these commits, not only on the las
 
 **The history was rebuilt once before anything was pushed.** The first test data had copied a few real values from the CRM and the website: seven street addresses, one person's name and six billing amounts. It also reused real street names with the house number changed. I replaced all of them with invented values in every commit, dropped the commit whose only job had been to replace some of them later, and checked the result three ways: the tests give the same pass list on each rebuilt commit as on the original, the files outside `test/` are byte-for-byte the same, and a search of the rebuilt history for the 701 real values finds only the three code numbers named under "Search result" below. The old commits were never pushed. They still exist in this computer's local git storage until git clears them out on its own schedule.
 
+## Operator scopes and CRM data quality findings, 24 December 2026
+
+The Operator menu lists All operators, each parent company in the CRM and No operator. The rules are in `src/match/audit.js` and the scopes in `src/review/scopes.js`. A finding has no action and takes no decision, so it is kept apart from the review items and cannot be submitted.
+
+| Operator | Accounts | Findings to verify |
+| --- | --- | --- |
+| All operators | 115 | 87 |
+| Bellhaven Senior Living | 43 | 13 |
+| Cedar Trail Communities | 5 | 2 |
+| Harborview Care Group | 5 | 4 |
+| Juniper Point Healthcare | 30 | 20 |
+| Millstone Health Partners | 1 | 1 |
+| Stonebridge Eldercare | 25 | 17 |
+| No operator | 20 | 39 |
+
+These are the counts before any decision. The rows add up to more than the total because an account can be under its CRM parent and under Bellhaven. All operators counts it once.
+
+**The 87 findings:** 49 active accounts with no contact, 19 with no parent, 14 care types that differ from the name, 2 inactive accounts with an active contact, 1 inactive account with a balance (Harvest Hill Estates), 1 parent that differs from the name (Juniper Village) and 1 shared email address.
+
+**Worth knowing**
+
+- In the saved review 4 accounts have two active administrators, because the published one was added beside the old one.
+- An account a reviewer ruled out, such as Union Square, stays under Bellhaven with the label "Ruled out by reviewer".
+
 ## Dependent steps in the same submission, 24 December 2026
 
 The four kinds of work that used to need a second submission are now part of the first one. The follow-up step is worked out on a throwaway copy of the snapshot (`src/review/imagine.js`), so nothing is saved and the CRM is not asked. When the submission is carried out, the step waits for the one before it to be read back, is looked up again under the real record ID, and is sent only if it is still what was approved.
@@ -151,7 +175,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 201 tests, 201 pass, 0 fail |
+| Automated tests (`npm test`) | 212 tests, 212 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

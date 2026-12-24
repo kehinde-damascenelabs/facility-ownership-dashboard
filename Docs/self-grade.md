@@ -107,7 +107,7 @@ Grades: **Met**, **Partial**, **Unmet**, **Not verified**.
 | Item | State |
 | --- | --- |
 | Working local app and setup commands | Met. `README.md` |
-| Focused tests | Met. `npm test`, 201 tests, all passing. The agent that built the tool wrote them. Two independent code reviews then pointed out tests whose names promised more than they proved, and those were rewritten. The tests added for the second review were each shown to fail without the fix they cover |
+| Focused tests | Met. `npm test`, 212 tests, all passing. The agent that built the tool wrote them. Two independent code reviews then pointed out tests whose names promised more than they proved, and those were rewritten. The tests added for the second review were each shown to fail without the fix they cover |
 | Decision log | Met. `Docs/decision-log.md` |
 | README in your voice | Partial. Drafted. Links, time estimate and your own confirmation of the decisions are marked for you |
 | Form writeup | Partial. Drafted in `Docs/form-writeup-draft.md` with the same markers |
