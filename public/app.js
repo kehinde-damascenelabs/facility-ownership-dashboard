@@ -15,9 +15,11 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 // A status badge that carries an explanation can take keyboard focus, so the
 // explanation is reachable without a mouse. The text itself is shown by the
-// one #tip element further down, on hover and on focus.
+// one #tip element further down, on hover and on focus. {operator} in it stands
+// for the operator with a website, by its short name.
+const operatorBrand = () => S.operator.name.split(' ')[0];
 const badge = ([label, tone, tip]) => (tip
-  ? `<span class="badge ${tone}" tabindex="0" data-tip="${h(tip)}" aria-describedby="tip">${h(label)}</span>`
+  ? `<span class="badge ${tone}" tabindex="0" data-tip="${h(tip.replaceAll('{operator}', operatorBrand()))}" aria-describedby="tip">${h(label)}</span>`
   : `<span class="badge ${tone}">${h(label)}</span>`);
 
 // Website link statuses: the label, its colour, and the explanation shown on
@@ -29,10 +31,10 @@ const badge = ([label, tone, tip]) => (tip
 //   one depends on the CRM field it points through: chow_current_account for a
 //   legacy account kept for billing, duplicate_of_account for a duplicate.
 const ACCOUNT_LINK = {
-  linked: ['Linked to a listing', 'ok', 'This CRM account was matched to a website listing for the same facility. Individual fields may still differ.'],
-  unconfirmed: ['Unconfirmed match', 'warn', 'This account is a candidate for a listing that has no confirmed CRM match.'],
-  unverified: ['Relationship unverified', 'warn', 'This listing already has a confirmed CRM match. This account shares details with it, and its relationship is still unverified.'],
-  not_listed: ['Not on website', 'bad', "This account is filed under the operator in the CRM, but no listing on the operator's website matches it."],
+  linked: ['Linked to a listing', 'ok', 'Evidence confirms this account matches a {operator} listing. See Field agreement for details that differ.'],
+  unconfirmed: ['Unconfirmed match', 'warn', 'This account may match a listing that has no confirmed CRM account yet.'],
+  unverified: ['Relationship unverified', 'warn', 'This account shares details with a listing that already has a confirmed CRM account. Its relationship still needs verification.'],
+  not_listed: ['Not on website', 'bad', 'This account is filed under {operator}, but no matching listing was found.'],
   successor: ['Possible new operator', 'warn', 'This account is at the same address as one filed under the operator that is not on its website. It may be the same facility under a new operator.'],
   legacy: ['Legacy account', 'muted', 'Kept for billing history and outstanding balances. The linked account reflects the current operator.'],
   duplicate: ['Duplicate', 'muted', 'Marked as a duplicate. The linked account is the one kept for current use.'],
@@ -370,7 +372,7 @@ function accountsTab() {
     { key: 'state', label: 'State', filter: true, text: (a) => a.billing_state || '—' },
     { key: 'status', label: 'CRM status', filter: true, text: (a) => a.status },
     ...(source ? [{ key: 'link', label: 'Website link', filter: true, text: (a) => linkOf(a)[0], html: (a) => badge(linkOf(a)) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">${TARGET_LABEL[a.link] ? `${TARGET_LABEL[a.link]}: ` : '→ '}${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
-    { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) }] : [
+    { key: 'agreement', label: 'Field agreement', filter: true, tip: 'Compares the CRM name, parent company, address, phone, administrator, and care type with the website.', text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) }] : [
       { key: 'care', label: 'Care type', filter: true, text: (a) => a.care_type || '—' },
       { key: 'contacts', label: 'Contacts', filter: true, text: (a) => String(a.contactCount) }]),
     { key: 'review', label: 'Review', filter: true, text: (a) => reviewOf(a)[0], html: reviewCell },
@@ -387,8 +389,8 @@ function accountsTab() {
     id: 'accounts', columns, rows, rowId: (a) => a.account_id,
     lede: !source
       ? `${isNone ? `Every facility account with no parent company in the CRM (${rows.length}).` : `Every facility account filed under ${h(scope().name)} in the CRM (${rows.length}).`} <b>No source connected:</b> there is no website to compare these records with, so what is shown comes from the CRM alone.${shared ? ` Evidence ties ${shared} of them to ${op}, and that comparison is under ${op}.` : ''}`
-      : `${everyone() ? `Every facility account in the CRM (${c.facilityAccounts}), each shown once. The ${c.parentAccounts} parent-company accounts are left out. Only ${op} has a website connected, so the website columns speak for the ${shared} accounts tied to it.`
-        : `Every CRM account filed under ${op}, and every account that evidence ties to it, whoever it is filed under (${rows.length} of the ${c.facilityAccounts} in the CRM).`} <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
+      : !everyone() ? `<b>${rows.length} of ${c.facilityAccounts} CRM accounts</b> · Includes accounts filed under ${h(operatorBrand())} and accounts that evidence connects to ${h(operatorBrand())}, regardless of their CRM parent.`
+      : `Every facility account in the CRM (${c.facilityAccounts}), each shown once. The ${c.parentAccounts} parent-company accounts are left out. Only ${op} has a website connected, so the website columns speak for the ${shared} accounts tied to it. <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
   });
 }
 
