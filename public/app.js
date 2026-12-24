@@ -335,7 +335,7 @@ function listingsTab() {
 const VIEWS = [
   ['all', 'All items', 'Every facility with a finding, decided or not.', 'There are no review items.'],
   ['needs', 'Needs decision', 'Facilities with something you can decide now. Open one to review it and submit your choices together.', 'Nothing needs a decision.'],
-  ['approved', 'Approved', 'Approved items and what each approval did to the CRM, with one row for each account.', 'Nothing has been approved yet.'],
+  ['approved', 'Approved', 'What was approved and what each approval did to the CRM, with one row for each account.', 'Nothing has been approved yet.'],
   ['rejected', 'Rejected', 'Proposals that were turned down, including CRM values that were kept.', 'Nothing has been rejected.'],
   ['unresolved', 'Unresolved', 'Facilities with a question that still needs more evidence.', 'Nothing is unresolved.'],
   ['history', 'History', 'What was submitted for each facility and what came of it. Decisions made one at a time are listed by facility.', 'No decisions have been recorded yet.'],
@@ -343,7 +343,30 @@ const VIEWS = [
 // The account an approval belongs to. One with no account yet stays under its
 // website listing. Accounts are told apart by ID, never by name.
 const groupIdOf = (e) => (e.accountId ? `acct:${e.accountId}` : `listing:${e.facilityKey}`);
-const PER_FACILITY = new Set(['all', 'needs', 'unresolved']);
+const facilityOf = (e) => e.reviewKey;
+// What one row stands for in each view, and what a row can hold several of. A row
+// is an "item". The badges, the count above the table and the table all use this.
+const ROWS = {
+  all: { by: facilityOf, holds: 'finding' },
+  needs: { by: facilityOf, holds: 'open choice' },
+  approved: { by: groupIdOf, holds: 'approval' },
+  rejected: { by: (e) => e.id, holds: 'item' },
+  unresolved: { by: facilityOf, holds: 'unresolved question' },
+  // A submission is one row. Decisions made one at a time share a row for each facility.
+  history: { by: (e) => (e.record.submission ? `submission:${e.record.submission.id}` : `single:${e.reviewKey}`), holds: 'decision' },
+};
+// The rows of a view: row ID to the entries in it, in the order they came.
+function rowsOf(view, entries) {
+  const rows = new Map();
+  for (const e of entries) {
+    const id = ROWS[view].by(e);
+    if (!rows.has(id)) rows.set(id, []);
+    rows.get(id).push(e);
+  }
+  return rows;
+}
+// "34 items · 57 approvals", or only "4 items" when every row holds one.
+const countText = (view, rows, held) => `${plural(rows, 'item')}${held === rows ? '' : ` · ${plural(held, ROWS[view].holds)}`}`;
 const STATUS_OF = { approve: 'approved', reject: 'rejected', unresolved: 'unresolved' };
 const DECISION = { approve: ['Approved', 'ok'], reject: ['Rejected', 'muted'], unresolved: ['Unresolved', 'info'] };
 // What a recorded decision came to for the CRM, and the longer sentence for it.
@@ -475,14 +498,9 @@ function verification(d) {
 // Approved shows one row per account. Filters have already been applied, so a
 // row holds, and counts, only the approvals that match.
 function approvedTable(shown) {
-  const groups = new Map();
-  for (const e of shown) {
-    const id = groupIdOf(e);
-    if (!groups.has(id)) groups.set(id, { id, accountId: e.accountId ?? null, entries: [] });
-    groups.get(id).entries.push(e);
-  }
+  const groups = [...rowsOf('approved', shown)].map(([id, entries]) => ({ id, accountId: entries[0].accountId ?? null, entries }));
   const newest = (g) => Math.max(...g.entries.map((e) => e.approval.id));
-  const list = [...groups.values()].sort((a, b) => newest(b) - newest(a));
+  const list = groups.sort((a, b) => newest(b) - newest(a));
   const rows = list.map((group) => {
     const account = accountCell(group);
     const inTime = [...group.entries].sort((a, b) => a.approval.id - b.approval.id);
@@ -504,9 +522,8 @@ function approvedTable(shown) {
       ], detail: () => detailOf(e) })), 'inner');
     return { id: group.id, name: account.name, cells, detail };
   });
-  const unlisted = list.filter((g) => !g.accountId).length;
   return {
-    count: `Rows: ${plural(list.length - unlisted, 'account')}${unlisted ? ` and ${plural(unlisted, 'listing')} with no account` : ''} · Inside them: ${plural(shown.length, 'approval')}`,
+    count: countText('approved', rows.length, shown.length),
     html: queueTable([['Account', 'c-account'], ['Status', 'c-status'], ['Decision', ''], ['Last approved', 'c-date']], rows, 'grouped'),
   };
 }
@@ -742,12 +759,7 @@ function reviewHtml(facility) {
 // All items, Needs decision and Unresolved: one row for each facility. A row
 // opens the whole review of that facility, whichever view it is opened from.
 function facilityTable(view, shown) {
-  const groups = new Map();
-  for (const e of shown) {
-    if (!groups.has(e.reviewKey)) groups.set(e.reviewKey, []);
-    groups.get(e.reviewKey).push(e);
-  }
-  let list = [...groups];
+  let list = [...rowsOf(view, shown)];
   if (view === 'all') list = [...list.filter(([, es]) => es.some(needsDecision)), ...list.filter(([, es]) => !es.some(needsDecision))];
   const rows = list.map(([facility, entries]) => {
     const [first] = entries;
@@ -767,9 +779,8 @@ function facilityTable(view, shown) {
       detail: () => reviewHtml(facility),
     };
   });
-  const open = shown.filter(needsDecision).length;
   return {
-    count: `${facilities(list.length)}${open ? ` · ${plural(open, 'open choice')}` : ''}${view === 'unresolved' ? ` · ${plural(shown.length, 'unresolved question')}` : ''}`,
+    count: countText(view, rows.length, shown.length),
     html: queueTable([['Facility', 'c-facility'], ['CRM accounts', 'c-account'], ['Open choices', 'c-status'], ['About', '']], rows, 'grouped'),
   };
 }
@@ -789,13 +800,8 @@ const isSubmission = (id) => (d) => d.submission?.id === id;
 // History: one row for each submission, newest first, and one for each facility
 // whose decisions were made one at a time.
 function historyTable(shown) {
-  const rows = new Map();
-  for (const e of shown) {
-    const id = e.record.submission ? `submission:${e.record.submission.id}` : `single:${e.reviewKey}`;
-    if (!rows.has(id)) rows.set(id, []);
-    rows.get(id).push(e.record);
-  }
-  const list = [...rows].map(([id, matching]) => {
+  const list = [...rowsOf('history', shown)].map(([id, entries]) => {
+    const matching = entries.map((e) => e.record);
     const { submission } = matching[0];
     // A submission is shown whole, also when a filter matched only part of it.
     const records = (submission ? S.history.filter(isSubmission(submission.id)) : [...matching]).sort((a, b) => a.id - b.id);
@@ -813,17 +819,15 @@ function historyTable(shown) {
           h(when(d.decidedAt)), `${aboutCell(d)}<div class="sub one-line">${h(d.crmValue)} → ${h(d.siteValue)}</div>`,
           `${badge(DECISION[d.decision])} ${outcomeText(OUTCOME[d.applyStatus])}`, h(d.reason || 'No note was written.')], detail: () => historyHtml(d) })), 'inner');
     const failed = records.some((d) => ['failed', 'not_attempted'].includes(d.applyStatus)) || records.length < (submission?.steps ?? 0);
-    return { latest: latest.id, submission, n: records.length, row: { id, name: `${first.reviewName}, ${when(latest.decidedAt)}`, detail: inner, cells: [
+    return { latest: latest.id, n: records.length, row: { id, name: `${first.reviewName}, ${when(latest.decidedAt)}`, detail: inner, cells: [
       `${h(when(latest.decidedAt))}<div class="sub">${submission ? 'Submission' : 'Individual decisions'}</div>`,
       `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div>`,
       `${plural(records.length, submission ? 'choice' : 'decision')}<div class="sub">${h(choices)}</div>`,
       `${submission && failed ? badge(['Did not all complete', 'bad']) : ''}<div class="sub">${h(results)}</div>`,
     ] } };
   }).sort((a, b) => b.latest - a.latest);
-  const sent = list.filter((r) => r.submission).length;
-  const single = list.filter((r) => !r.submission);
   return {
-    count: `${plural(sent, 'submission')} · ${plural(single.reduce((n, r) => n + r.n, 0), 'individual decision')} in ${facilities(single.length)}`,
+    count: countText('history', list.length, list.reduce((n, r) => n + r.n, 0)),
     html: queueTable([['When', 'c-date'], ['Facility', 'c-account'], ['Choices', ''], ['Outcome', 'c-status']], list.map((r) => r.row), 'grouped'),
   };
 }
@@ -930,10 +934,8 @@ function historyHtml(d) {
 function queueTab() {
   const views = queueViews();
   const [view, , sentence, empty] = VIEWS.find(([key]) => key === ui.queue.show);
-  // These views count facilities. Approved and Rejected count what was decided,
-  // and History counts a submission as one.
-  const countOf = (key) => (PER_FACILITY.has(key) ? new Set(views[key].map((e) => e.reviewKey)).size
-    : key === 'history' ? new Set(views.history.map((e) => e.record.submission?.id ?? e.id)).size : views[key].length);
+  // A badge counts the rows its view shows with no filter on.
+  const countOf = (key) => rowsOf(key, views[key]).size;
   const pillsHtml = `<div class="pills">${VIEWS.map(([key, label]) => `<button class="pill" data-act="queue-show" data-show="${key}" aria-pressed="${view === key}" type="button">${h(label)}<b>${countOf(key)}</b></button>`).join('')}</div>`;
 
   const needle = ui.queue.search.trim().toLowerCase();
@@ -961,7 +963,7 @@ function queueTab() {
     // Items of one facility stay next to each other.
     const together = new Map();
     for (const e of shown) together.set(e.reviewKey, [...(together.get(e.reviewKey) ?? []), e]);
-    counted = `${plural(shown.length, 'item')} in ${facilities(together.size)}`;
+    counted = countText(view, shown.length, shown.length);
     table = queueTable([['Facility', 'c-facility'], ['Finding', 'c-finding'], ['Status or decision', 'c-status'], ['Reason', '']], [...together.values()].flat().map((e) => ({
       id: e.id, name: `${e.reviewName}, ${e.title}`,
       cells: [`<b>${h(e.reviewName)}</b><div class="sub">${h(e.reviewPlace)}</div>`, findingCell(e), statusCell(e), reasonCell(e)], detail: () => detailOf(e),
