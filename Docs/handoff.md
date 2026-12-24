@@ -64,18 +64,20 @@ The Operator menu lists All operators, each parent company in the CRM and No ope
 
 | Operator | Accounts | Findings to verify |
 | --- | --- | --- |
-| All operators | 115 | 87 |
+| All operators | 115 | 70 |
 | Bellhaven Senior Living | 43 | 13 |
 | Cedar Trail Communities | 5 | 2 |
 | Harborview Care Group | 5 | 4 |
-| Juniper Point Healthcare | 30 | 20 |
+| Juniper Point Healthcare | 30 | 15 |
 | Millstone Health Partners | 1 | 1 |
-| Stonebridge Eldercare | 25 | 17 |
-| No operator | 20 | 39 |
+| Stonebridge Eldercare | 25 | 9 |
+| No operator | 20 | 35 |
 
 These are the counts before any decision. The rows add up to more than the total because an account can be under its CRM parent and under Bellhaven. All operators counts it once.
 
-**The 87 findings:** 49 active accounts with no contact, 19 with no parent, 14 care types that differ from the name, 2 inactive accounts with an active contact, 1 inactive account with a balance (Harvest Hill Estates), 1 parent that differs from the name (Juniper Village) and 1 shared email address.
+**The 70 findings:** 49 active accounts with no contact, 19 with no parent, 1 inactive account with a balance (Harvest Hill Estates) and 1 shared email address.
+
+**Removed later the same day:** three rules that raised 17 more findings. An active contact on an inactive account (2) can be right, and a name alone is too weak to infer a care type (14) or a parent company (1). A fresh check on the full data gave the other 70 findings and all 59 website items unchanged.
 
 **Worth knowing**
 
