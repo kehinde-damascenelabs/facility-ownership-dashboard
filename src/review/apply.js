@@ -17,6 +17,9 @@ import { hasBillingHold } from '../match/findings.js';
 
 // The record is not what the reviewer saw. Approving again will not help; a new check will.
 class StaleError extends Error {}
+// The billing rule stopped the change. The account must be kept as it is, so
+// nothing else approved for it at the same time may be written either.
+class BillingError extends StaleError {}
 
 const same = (a, b) => String(a ?? '') === String(b ?? '');
 const money = (n) => `$${Number(n || 0).toLocaleString('en-US')}`;
@@ -48,10 +51,10 @@ async function updateAccount(action, crm, ctx) {
   // A read that leaves the figures out cannot be checked, so it does not pass.
   const billingMatters = 'parent_id' in set || action.requireBillingHold || action.requireNoBalance;
   if (billingMatters && !('lifetime_revenue' in before && 'outstanding_ar' in before)) {
-    throw new StaleError(`The CRM did not return the billing figures for ${before.name}, so the billing rule could not be checked. Nothing was sent.`);
+    throw new BillingError(`The CRM did not return the billing figures for ${before.name}, so the billing rule could not be checked. Nothing was sent.`);
   }
   if ('parent_id' in set && hasBillingHold(before)) {
-    throw new StaleError(`${before.name} now has both revenue history (${money(before.lifetime_revenue)}) and an unpaid balance (${money(before.outstanding_ar)}). Its parent must not be changed: the account is kept and a new one is created instead. Nothing was sent. Run a new check.`);
+    throw new BillingError(`${before.name} now has both revenue history (${money(before.lifetime_revenue)}) and an unpaid balance (${money(before.outstanding_ar)}). Its parent must not be changed: the account is kept and a new one is created instead. Nothing was sent. Run a new check.`);
   }
   if (action.requireBillingHold && !hasBillingHold(before)) {
     throw new StaleError(`${before.name} no longer has both revenue history and an unpaid balance, so keeping it and linking it may not be the right change. Nothing was sent. Run a new check.`);
@@ -245,6 +248,6 @@ export async function applyAction(action, crm, { today = new Date().toISOString(
     return { status: 'applied', steps, records: ctx.records, created: ctx.created };
   } catch (error) {
     steps.push(`Stopped: ${error.message}`);
-    return { status: 'failed', steps, records: ctx.records, created: ctx.created, error: error.message, stale: error instanceof StaleError };
+    return { status: 'failed', steps, records: ctx.records, created: ctx.created, error: error.message, stale: error instanceof StaleError, billing: error instanceof BillingError };
   }
 }

@@ -139,7 +139,9 @@ function operatorMention(account, siteContext) {
   return null;
 }
 
-export function evaluate({ operator, listings, accounts, contacts, siteContext = [], identity = new Map() }) {
+// identity: the reviewer's rulings on candidates, by "listing|account".
+// keep: the record the reviewer chose to keep where a listing has several, by listing.
+export function evaluate({ operator, listings, accounts, contacts, siteContext = [], identity = new Map(), keep = new Map() }) {
   const operatorParents = accounts.filter((a) => a.name === operator.crmParentName);
   if (operatorParents.length !== 1) {
     throw new Error(`Expected exactly one CRM account named "${operator.crmParentName}", found ${operatorParents.length}.`);
@@ -304,13 +306,16 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     // An account that must be kept for billing is never a "duplicate". It gets
     // the keep-and-create ownership change instead.
     const held = linked.filter((r) => r.a.parent_id !== operatorParentId && hasBillingHold(r.a));
-    const others = linked.filter((r) => !held.includes(r)).sort(rank);
-    const primary = others[0] ?? null;
-    const extras = others.slice(1);
+    const ranked = linked.filter((r) => !held.includes(r)).sort(rank);
+    // The reviewer's choice of which record to keep comes before the ranking.
+    const chosen = ranked.length > 1 ? ranked.find((r) => r.a.account_id === keep.get(listing.id)) ?? null : null;
+    const primary = chosen ?? ranked[0] ?? null;
+    const extras = ranked.filter((r) => r !== primary);
+    const againstRanking = !!chosen && chosen !== ranked[0];
     // The listing's confirmed account, if it has one.
     const anchor = primary ?? held[0] ?? null;
     const basisOf = (r) => (r.confirmed
-      ? `Confirmed as this community by the reviewer: ${r.confirmed.reason}`
+      ? `Confirmed as this community by the reviewer${r.confirmed.reason ? `: ${r.confirmed.reason}` : '.'}`
       : `${describeBasis(r.sig, { nameWritten: r.sig.name && !sameText(listing.name, r.a.name) })}.`);
     const candidateBasis = (r) => (r.contested ? `${describeBasis(r.sig)}, but it is already linked to ${r.contested.name}.`
       : r.similarName ? 'Similar name in the same city. Nothing else matches.'
@@ -318,6 +323,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
 
     comparisons[listing.id] = {
       listing,
+      // The records that could be the one to keep, the best supported first.
+      keepOptions: ranked.map((r) => r.a.account_id),
       records: [...linked, ...candidates.filter((r) => r.strength !== 'linked')].map((r) => {
         const match = r.strength === 'candidate' ? matchStatus(r, anchor) : null;
         return {
@@ -522,11 +529,12 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       add({
         ...facility, accountId: a.account_id, accountName: a.name, basis: basisOf(r),
         key: `duplicate|${a.account_id}`, kind: 'duplicate',
-        stance: proven && !balance && !tie && !survivorIdle ? 'change' : 'none',
+        stance: proven && !balance && !tie && !survivorIdle && !againstRanking ? 'change' : 'none',
         title: 'Duplicate record', valueLabels: ['This record', 'Record to keep'],
         crmValue: `${a.name} · ${a.phone || 'no phone'}`, siteValue: `${primary.a.name} · ${primary.a.phone || 'no phone'}`,
         evidence: [
           { tone: 'agree', text: `The record to keep is supported by: ${describeBasis(primary.sig).toLowerCase()}.` },
+          ...(againstRanking ? [{ tone: 'unknown', text: `The reviewer chose to keep ${primary.a.name} (${primary.a.account_id}). The evidence ranks ${ranked[0].a.name} (${ranked[0].a.account_id}) first.` }] : []),
           { tone: proven ? 'agree' : 'unknown', text: `This record: ${basisOf(r).replace(/\.$/, '').toLowerCase()}.` },
           ...(tie ? [{ tone: 'unknown', text: 'Both records are equally supported, so the tool does not choose a survivor.' }] : []),
           ...(survivorIdle ? [{ tone: 'unknown', text: `The record to keep is ${primary.a.status} and this one is Active. Marking this one as the duplicate would leave the community with no Active record. Decide which record should survive first.` }] : []),
@@ -664,7 +672,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ruledOut.length
             ? { tone: 'differ', text: `No CRM record is linked to this community. Every record that had something in common with it was ruled out by the reviewer (${ruledOut.length} below).` }
             : { tone: 'differ', text: 'Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.' },
-          ...ruledOut.map((r) => ({ tone: 'info', text: `Ruled out by the reviewer: ${r.a.name}, which ${sharedWith(r)}. ${r.ruledOut.reason}` })),
+          ...ruledOut.map((r) => ({ tone: 'info', text: `Ruled out by the reviewer: ${r.a.name}, which ${sharedWith(r)}.${r.ruledOut.reason ? ` ${r.ruledOut.reason}` : ''}` })),
           ...namesakes.map((r) => ({ tone: 'info', text: `"${r.a.name}" in ${r.a.billing_city}, ${r.a.billing_state} has the same name but is in a different city, and neither its address nor its phone matches. It is treated as a different facility and is not changed.` })),
           ...supersededHere.map((a) => ({ tone: 'info', text: `"${a.name}" (${a.account_id}) is at this address but was already settled by an earlier correction and points to another account. It is not reused.` })),
         ],
@@ -754,7 +762,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         crmValue: `${parentLabel(a)} · ${a.status}`, siteValue: '(no listing)',
         evidence: [
           info?.link === 'ruled_out'
-            ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and the reviewer ruled that it is a different facility: ${info.ruledOutReason}` }
+            ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and the reviewer ruled that it is a different facility${info.ruledOutReason ? `: ${info.ruledOutReason}` : '.'}` }
             : { tone: 'differ', text: `None of the ${listings.length} website listings shares its street address or its phone, and none in its city has its name or names one of its contacts as administrator.` },
           { tone: 'unknown', text: 'A missing listing shows the operator no longer advertises it. It does not show who operates it now, or whether it closed.' },
           ...(hasBillingHold(a) ? [{ tone: 'info', text: `It has lifetime revenue of ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}, so it must not be re-parented or made Inactive.` }] : []),

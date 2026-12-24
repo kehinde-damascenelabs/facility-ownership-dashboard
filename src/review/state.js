@@ -13,7 +13,7 @@ const latestByKey = (decisions) => {
   return map;
 };
 
-const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null, stale: !!d.apply_detail?.stale });
+const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null, stale: !!d.apply_detail?.stale, choice: d.apply_detail?.submission?.choice ?? null });
 
 // A ruling on who a record is ("same facility" / "different facility") holds
 // for as long as the listing, the record and the published location are the
@@ -53,13 +53,21 @@ export function statusFor(item, decision, target) {
   switch (decision.apply_status) {
     case 'local': return { status: 'approved', decision: brief(decision), previous: null, reopened: null };
     case 'failed': return { status: 'apply_failed', decision: brief(decision), previous: null, reopened: null };
+    case 'not_attempted': return { status: 'open', decision: null, previous: brief(decision), reopened: `This was chosen in an earlier submission and not attempted. ${decision.apply_detail?.error ?? ''} It still needs a choice.` };
     case 'not_sent': return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was approved while writes were switched off, so nothing was sent. It is never sent later: approve it again to send it.' };
     // Applied, yet the difference is back: the CRM no longer has the change.
     default: return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was applied before, but the CRM shows the earlier value again.' };
   }
 }
 
-export function buildState({ operator, snapshot, decisions, target }) {
+// pending: answers the reviewer has given on screen and not submitted. They
+// shape what is worked out here and are never saved, which is what makes a
+// preview read-only.
+//   identity  Map of "listing|account" to 'same', 'different' or 'unresolved'
+//   keep      Map of listing to the account to keep, or null for no choice
+// memo: an object shared by calls on the same snapshot, so the part that does
+// not depend on any answer is worked out once.
+export function buildState({ operator, snapshot, decisions, target, pending = {}, memo = {} }) {
   if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
   // Decisions made against this CRM come first. One made against another CRM
   // is only shown as history on an item that has no decision here.
@@ -68,7 +76,7 @@ export function buildState({ operator, snapshot, decisions, target }) {
   const input = { operator, listings: snapshot.listings, accounts: snapshot.accounts, contacts: snapshot.contacts, siteContext: snapshot.siteContext };
 
   // First pass without reviewer rulings, to learn which rulings still apply.
-  const base = evaluate(input);
+  const base = (memo.base ??= evaluate(input));
   const identity = new Map();
   for (const item of base.items) {
     if (item.kind !== 'possible_match') continue;
@@ -77,30 +85,57 @@ export function buildState({ operator, snapshot, decisions, target }) {
     if (d.fingerprint !== item.fingerprint && !rulingHolds(item, d)) continue;
     identity.set(`${item.listingId}|${item.accountId}`, { ruling: d.decision === 'approve' ? 'same' : 'different', reason: d.reason, at: d.decided_at });
   }
-  const evaluation = identity.size ? evaluate({ ...input, identity }) : base;
+  for (const [pair, answer] of pending.identity ?? []) {
+    if (answer === 'unresolved') identity.delete(pair);
+    else identity.set(pair, { ruling: answer, reason: '', at: null });
+  }
+  // The record a reviewer chose to keep is remembered, so a choice that did not
+  // complete is still the one offered. The latest submission on it counts.
+  const keep = new Map();
+  for (const d of decisions) {
+    const submission = d.apply_detail?.submission;
+    if (d.item.kind !== 'duplicate' || !submission || (target && d.target !== target)) continue;
+    if (submission.keep) keep.set(d.item.listingId, submission.keep); else keep.delete(d.item.listingId);
+  }
+  for (const [listingId, accountId] of pending.keep ?? []) keep.set(listingId, accountId);
+  const evaluation = identity.size || keep.size ? evaluate({ ...input, identity, keep }) : base;
 
-  const items = evaluation.items.map((item) => ({ ...item, ...statusFor(item, latest.get(item.key), target) }));
+  const names = new Map(snapshot.accounts.map((a) => [a.account_id, a.name.replace(/\s*\(Parent Account\)\s*$/, '')]));
+  const nameOf = (id) => names.get(id) ?? id;
+
+  // The facility a finding is reviewed under. A finding about a record that was
+  // ruled out for a listing stays with that listing, so answering "different
+  // facility" never moves work to another row.
+  const homes = new Map();
+  for (const { kind, listingId, accountId } of [...base.items, ...decisions.map((d) => d.item)]) {
+    if (kind === 'possible_match' && !homes.has(`account:${accountId}`)) homes.set(`account:${accountId}`, listingId);
+  }
+  const listed = new Map(snapshot.listings.map((l) => [l.id, l]));
+  const reviewOf = (item) => {
+    const home = listed.get(homes.get(item.facilityKey));
+    return home ? { reviewKey: home.id, reviewName: home.name, reviewPlace: `${home.city}, ${home.state}` }
+      : { reviewKey: item.facilityKey, reviewName: item.facilityName, reviewPlace: item.facilityPlace };
+  };
+
+  const items = evaluation.items.map((item) => ({ ...item, ...statusFor(item, latest.get(item.key), target), ...reviewOf(item), change: describeChange(item, { nameOf }) }));
   const currentKeys = new Set(items.map((i) => i.key));
   const perFacility = new Map();
   for (const item of items) {
-    const f = perFacility.get(item.facilityKey) ?? { open: 0, unresolved: 0, waiting: 0, total: 0 };
+    const f = perFacility.get(item.reviewKey) ?? { open: 0, unresolved: 0, waiting: 0, total: 0 };
     f.total += 1;
     if (['open', 'apply_failed'].includes(item.status)) f.open += 1;
     if (item.status === 'unresolved') f.unresolved += 1;
     if (item.status === 'waiting') f.waiting += 1;
-    perFacility.set(item.facilityKey, f);
+    perFacility.set(item.reviewKey, f);
   }
   const facilityState = (key) => {
-    const f = perFacility.get(key);
+    const f = perFacility.get(key) ?? perFacility.get(homes.get(key));
     if (!f) return 'no_items';
     if (f.open) return 'needs_decision';
     if (f.unresolved) return 'unresolved';
     if (f.waiting) return 'waiting';
     return 'reconciled';
   };
-
-  const names = new Map(snapshot.accounts.map((a) => [a.account_id, a.name.replace(/\s*\(Parent Account\)\s*$/, '')]));
-  const nameOf = (id) => names.get(id) ?? id;
 
   return {
     hasSnapshot: true,
@@ -115,7 +150,7 @@ export function buildState({ operator, snapshot, decisions, target }) {
     // difference that disappeared because the approved change is now in the CRM.
     // "standing" is the latest decision on its item against this CRM. The Approved and
     // Rejected views are built from these, so an applied change stays visible there.
-    history: decisions.map((d) => ({ ...historyRow(d, target, nameOf), current: latest.get(d.item_key) === d && currentKeys.has(d.item_key), standing: latest.get(d.item_key) === d && (!target || d.target === target) })).reverse(),
+    history: decisions.map((d) => ({ ...historyRow(d, target, nameOf), ...reviewOf(d.item), current: latest.get(d.item_key) === d && currentKeys.has(d.item_key), standing: latest.get(d.item_key) === d && (!target || d.target === target) })).reverse(),
   };
 }
 
@@ -129,6 +164,9 @@ const historyRow = (d, target, nameOf) => ({
   // the account it created.
   accountId: d.item.accountId ?? d.apply_detail?.created?.find((c) => c.type === 'account')?.id ?? null,
   here: !target || d.target === target,
+  // Set when the decision was one of several sent together: which submission,
+  // what was chosen, and what that submission left open.
+  submission: d.apply_detail?.submission ?? null,
   ...describeChange(d.item, { created: d.apply_detail?.created, nameOf }),
 });
 

@@ -1,0 +1,161 @@
+// One facility, one review, one submission.
+//
+// A reviewer answers the questions about a facility together: is this record
+// the same facility, which of two records is kept, and what happens to each
+// field. preview() shows what an answer would open up, without saving anything.
+// plan() checks a submission as a whole before any of it is carried out, and
+// puts its steps in order. Each step is then saved as its own decision, exactly
+// as if it had been made alone, so it has its own result and its own history.
+import { UserError } from '../errors.js';
+
+export const ANSWERS = ['same', 'different', 'unresolved'];
+const DECISION_FOR = { same: 'approve', different: 'reject', unresolved: 'unresolved', update: 'approve', keep: 'reject' };
+
+// Work that starts a longer chain: the account has to exist before its
+// administrator can be added. While it only follows from an answer that has not
+// been submitted, it is shown and left for the next submission.
+const STARTS_A_CHAIN = new Set(['create_account', 'chow']);
+
+// The order the steps are carried out in. The parent comes first because it is
+// the change the billing rule can stop, and a duplicate last because it relies
+// on the record that is kept.
+const ORDER = ['possible_match', 'parent', 'create_account', 'status', 'name', 'address', 'phone', 'care', 'administrator', 'contact_move', 'duplicate', 'possible_successor', 'not_listed'];
+
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const undecided = (item) => ['open', 'apply_failed'].includes(item.status);
+const pairOf = (item) => `${item.listingId}|${item.accountId}`;
+
+// state(pending) works out the review with unsaved answers applied, and now is
+// the review without any. Neither saves anything.
+// keep is the account to keep where there are duplicates, 'both' to leave them as
+// they are, or null when that was not answered.
+function resolve(state, now, facility, { answers = {}, keep = null }) {
+  const mine = now.items.filter((i) => i.reviewKey === facility);
+  if (!mine.length) throw new UserError(404, 'There is nothing to review for that facility any more. Refresh the page.');
+  if (!isObject(answers)) throw new UserError(400, 'The answers could not be read.');
+
+  const matches = new Map(mine.filter((i) => i.kind === 'possible_match').map((i) => [i.accountId, i]));
+  const identity = new Map();
+  for (const [accountId, answer] of Object.entries(answers)) {
+    const item = matches.get(accountId);
+    if (!item) throw new UserError(409, 'One of the match questions is no longer there. Refresh the page and look again.');
+    if (!ANSWERS.includes(answer)) throw new UserError(400, 'Unknown answer to a match question.');
+    if (answer === 'same' && item.action.type === 'none') throw new UserError(400, `${item.accountName} already stands for another community, so it cannot be confirmed for this one.`);
+    identity.set(pairOf(item), answer);
+  }
+
+  // Which record to keep, as the evidence alone would have it.
+  const open = state({ identity, keep: new Map([[facility, null]]) });
+  const options = open.comparisons[facility]?.keepOptions ?? [];
+  const duplicates = open.items.filter((i) => i.kind === 'duplicate' && i.listingId === facility);
+  const recommended = duplicates.length && duplicates.every((i) => i.stance === 'change') ? options[0] : null;
+  if (keep !== null && (options.length < 2 || !(keep === 'both' || options.includes(keep)))) throw new UserError(409, 'The record you chose to keep is not one of the choices any more. Refresh the page and look again.');
+
+  const pending = { identity, ...(keep !== null ? { keep: new Map([[facility, keep === 'both' ? null : keep]]) } : {}) };
+  const then = identity.size || keep !== null ? state(pending) : now;
+  const before = new Set(mine.map((i) => i.key));
+  const items = then.items.filter((i) => i.reviewKey === facility).map((i) => ({
+    ...i,
+    // now: can be part of this submission. next: only after it. later: waits on another step.
+    when: i.status === 'waiting' ? 'later' : !before.has(i.key) && STARTS_A_CHAIN.has(i.action.type) ? 'next' : 'now',
+  }));
+  return { matches, items, comparison: then.comparisons[facility] ?? null, keep: { options: options.length > 1 ? options : [], recommended } };
+}
+
+export function preview(state, input) {
+  if (!isObject(input) || typeof input.facility !== 'string') throw new UserError(400, 'A preview needs a facility.');
+  const answers = input.answers ?? {};
+  const now = state();
+  const seen = resolve(state, now, input.facility, { answers, keep: input.keep ?? null });
+
+  // What each match question would open up, whichever way it is answered.
+  const whatIf = {};
+  for (const [accountId, item] of seen.matches) {
+    const { [accountId]: _own, ...rest } = answers;
+    const without = new Set(resolve(state, now, input.facility, { answers: { ...rest, [accountId]: 'unresolved' } }).items.map((i) => i.key));
+    const opened = (answer) => resolve(state, now, input.facility, { answers: { ...rest, [accountId]: answer } }).items
+      .filter((i) => !without.has(i.key))
+      .map(({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }) => ({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }));
+    whatIf[accountId] = { same: item.action.type === 'none' ? null : opened('same'), different: opened('different') };
+  }
+  const { items, comparison, keep } = seen;
+  return { facility: input.facility, items, comparison, keep, whatIf };
+}
+
+// Checks a submission against the review as it is now and returns its steps.
+// Anything wrong refuses the whole submission before a single step is taken.
+export function plan(state, input) {
+  if (!isObject(input) || typeof input.facility !== 'string' || !Array.isArray(input.answers ?? []) || !Array.isArray(input.choices ?? [])) {
+    throw new UserError(400, 'A submission needs a facility and the choices made for it.');
+  }
+  const { facility } = input;
+  const answered = input.keep ?? null;
+  const keep = answered === 'both' ? null : answered;
+  const given = input.answers ?? [];
+  const picked = input.choices ?? [];
+  const note = String(input.note ?? '').trim().slice(0, 2000);
+  if (![...given, ...picked].every(isObject)) throw new UserError(400, 'The choices could not be read.');
+  if (!given.length && !picked.length) throw new UserError(400, 'Nothing was chosen, so there is nothing to submit.');
+  if (new Set(given.map((a) => a.accountId)).size !== given.length || new Set(picked.map((c) => c.key)).size !== picked.length) throw new UserError(400, 'The same question was answered twice.');
+
+  const seen = resolve(state, state(), facility, { answers: Object.fromEntries(given.map((a) => [a.accountId, a.answer])), keep: answered });
+  const changed = () => new UserError(409, 'The evidence for one of these choices changed since it was shown. Nothing was submitted. Look again and repeat it.');
+
+  const steps = [];
+  for (const { accountId, fingerprint, answer } of given) {
+    const item = seen.matches.get(accountId);
+    if (item.fingerprint !== fingerprint) throw changed();
+    steps.push({ item, choice: answer });
+  }
+  const byKey = new Map(seen.items.map((i) => [i.key, i]));
+  for (const { key, fingerprint, choice } of picked) {
+    const item = byKey.get(key);
+    if (!item || item.fingerprint !== fingerprint) throw changed();
+    if (item.kind === 'possible_match') throw new UserError(400, 'A match question is answered with same, different or unresolved.');
+    if (item.when !== 'now') throw new UserError(400, `"${item.title}" depends on another step and is submitted after it.`);
+    if (!['update', 'keep', 'unresolved'].includes(choice)) throw new UserError(400, 'Unknown choice.');
+    if (choice === 'update' && item.action.type === 'none') throw new UserError(400, `"${item.title}" has no change to make.`);
+    if (choice === 'unresolved' && item.stance !== 'none') throw new UserError(400, `"${item.title}" is updated, kept, or left for later.`);
+    steps.push({ item, choice });
+  }
+
+  // Marking a duplicate always follows from an explicit choice of the record to keep.
+  const updates = steps.filter((s) => s.choice === 'update');
+  const duplicates = seen.items.filter((i) => i.kind === 'duplicate');
+  const marked = updates.filter((s) => s.item.kind === 'duplicate');
+  if (marked.length && keep === null) throw new UserError(400, 'Choose which record to keep before marking the other as a duplicate.');
+  if (keep !== null && marked.length !== duplicates.length) throw new UserError(400, 'Choosing the record to keep marks the others as its duplicates. Submit those together.');
+  // Flagging an account and linking it to a new operator answer one question two ways.
+  if (updates.some((a) => a.item.kind === 'not_listed' && updates.some((b) => b.item.kind === 'possible_successor' && b.item.accountId === a.item.accountId))) {
+    throw new UserError(400, 'Flag this account for review or link it to the other record, not both.');
+  }
+
+  const overrides = (s) => (s.choice === 'keep' && s.item.stance === 'change')
+    || (s.item.kind === 'duplicate' && s.choice === 'update' && !!seen.keep.recommended && seen.keep.recommended !== keep);
+  if (!note && steps.some((s) => s.choice === 'unresolved')) throw new UserError(400, 'Add a note that says why this is left unresolved.');
+  if (!note && steps.some(overrides)) throw new UserError(400, 'Add a note that says why you are going against a recommendation.');
+
+  const ordered = steps
+    // Keeping a value the tool also recommends keeping is an approval of that recommendation.
+    .map((s) => ({ ...s, decision: s.choice === 'keep' && s.item.stance === 'keep' ? 'approve' : DECISION_FOR[s.choice] }))
+    .sort((a, b) => ORDER.indexOf(a.item.kind) - ORDER.indexOf(b.item.kind) || a.item.key.localeCompare(b.item.key));
+  const chosen = new Set(steps.map((s) => s.item.key));
+  const left = seen.items.filter((i) => undecided(i) && !chosen.has(i.key)).map((i) => ({ key: i.key, title: i.title, accountId: i.accountId, accountName: i.accountName }));
+  return { facility, name: seen.items[0]?.reviewName ?? '', keep, note, steps: ordered, left };
+}
+
+// Why a step must not be attempted after what has already happened, or null.
+// done holds the earlier steps of the submission with their results. Steps that
+// do not rely on a failed one carry on.
+export function blockedBy(step, done) {
+  if (step.decision !== 'approve' || step.item.action.type === 'none') return null;
+  const failed = done.filter((d) => ['failed', 'not_attempted'].includes(d.status));
+  const billing = failed.find((d) => d.billing && d.item.accountId === step.item.accountId);
+  if (billing) return `The billing rule stopped the parent change on ${billing.item.accountName}, so that account has to be kept as it is.`;
+  if (step.item.kind === 'duplicate') {
+    const kept = step.item.action.set.duplicate_of_account;
+    const first = failed.find((d) => d.item.accountId === kept && ['parent', 'status'].includes(d.item.kind));
+    if (first) return `It relies on "${first.item.title}" on ${first.item.accountName}, the record to keep, and that change did not complete.`;
+  }
+  return null;
+}

@@ -6,17 +6,14 @@ import { describeMode } from './config.js';
 import { openStore } from './review/store.js';
 import { buildState } from './review/state.js';
 import { applyAction, LOCAL_ACTIONS } from './review/apply.js';
+import { plan, preview, blockedBy } from './review/submit.js';
+import { UserError } from './errors.js';
 import { runCheck } from './pipeline.js';
 import { scrapeBellhaven } from './site/bellhaven.js';
 
 const SCRAPERS = { bellhaven: scrapeBellhaven };
 
-export class UserError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+export { UserError };
 
 // crmFetch is for tests only: it stands in for the network under the live CRM client.
 export async function createApp(config, { simPort = config.simPort, simulator = null, fetchText, crm: crmOverride = null, crmFetch } = {}) {
@@ -53,7 +50,14 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     return result;
   };
 
-  const readState = () => buildState({ operator, snapshot: store.getSnapshot(operator.key), decisions: store.decisions(operator.key), target: config.target });
+  // Works out several versions of one review from a single read of the store.
+  const stateReader = () => {
+    const snapshot = store.getSnapshot(operator.key);
+    const decisions = store.decisions(operator.key);
+    const memo = {};
+    return (pending) => buildState({ operator, snapshot, decisions, target: config.target, pending, memo });
+  };
+  const readState = () => stateReader()();
 
   function getState() {
     return {
@@ -91,11 +95,18 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
       if (!why) throw new UserError(400, 'The tool does not recommend this on its own evidence, so approving it needs your reason.');
     }
 
+    return { apply: await carryOut(item, decision, why) };
+  });
+
+  // Carries out one decision and saves it with its result. blocked is the reason
+  // it must not be attempted, when an earlier step of its submission failed.
+  async function carryOut(item, decision, why, { submission = null, blocked = null } = {}) {
     // An approval is carried out in the same step as the click, against the
     // CRM this app points at right now, or not at all. Nothing ever sends a
     // saved approval later.
     let apply = { status: 'none', steps: [] };
-    if (decision === 'approve') {
+    if (blocked) apply = { status: 'not_attempted', steps: [`Not attempted. ${blocked}`], error: blocked };
+    else if (decision === 'approve') {
       if (LOCAL_ACTIONS.has(item.action.type)) apply = { status: 'local', steps: ['Recorded locally. No CRM change is involved.'] };
       else if (!crm.allowWrites) apply = { status: 'not_sent', steps: ['Writes to the live CRM are switched off. Nothing was sent.'] };
       else {
@@ -104,16 +115,38 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
         // item with the same proposal: a record made for an older, different
         // proposal is found by its name and address instead, or not at all.
         const priorCreated = store.decisions(operator.key)
-          .filter((d) => d.item_key === key && d.target === config.target && d.fingerprint === item.fingerprint)
+          .filter((d) => d.item_key === item.key && d.target === config.target && d.fingerprint === item.fingerprint)
           .flatMap((d) => d.apply_detail?.created ?? []);
         apply = await applyAction(item.action, crm, { priorCreated });
       }
     }
     const { records, ...log } = apply;
-    const { status, decision: _d, previous, reopened, ...shown } = item;
-    store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: log });
+    const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, ...shown } = item;
+    store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: submission ? { ...log, submission } : log });
     if (records) store.patchSnapshot(operator.key, records);
-    return { apply: log };
+    return log;
+  }
+
+  // What unsaved answers would open up for a facility. Reads only.
+  const previewReview = async (input) => preview(stateReader(), input);
+
+  // Everything chosen for one facility, checked together and then carried out
+  // one step at a time. A step that fails does not stop the ones that do not
+  // rely on it.
+  const submitReview = (input) => exclusive(async () => {
+    const id = String(input?.id ?? '');
+    if (!/^[\w-]{8,64}$/.test(id)) throw new UserError(400, 'A submission needs its own ID.');
+    // The same submission sent twice, for example after a lost answer, is not carried out twice.
+    if (store.decisions(operator.key).some((d) => d.apply_detail?.submission?.id === id)) return { submission: { id, repeated: true } };
+    const { facility, name, keep, note, steps, left } = plan(stateReader(), input);
+    const at = new Date().toISOString();
+    const done = [];
+    for (const step of steps) {
+      const submission = { id, at, facility, name, choice: step.choice, keep, left };
+      const log = await carryOut(step.item, step.decision, note, { submission, blocked: blockedBy(step, done) });
+      done.push({ item: step.item, status: log.status, billing: !!log.billing });
+    }
+    return { submission: { id, repeated: false } };
   });
 
   async function close() {
@@ -122,5 +155,5 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     store.close();
   }
 
-  return { config, operator, store, crm, sim, mode, getState, runCheckNow, decide, close };
+  return { config, operator, store, crm, sim, mode, getState, runCheckNow, decide, previewReview, submitReview, close };
 }

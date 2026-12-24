@@ -50,6 +50,12 @@ export function createServer(app, reviews = createReviews(app)) {
           const result = await reviews.decide(body);
           return send(200, { ...result, state: reviews.getState() });
         }
+        // Works out what unsaved answers would lead to. Nothing is recorded.
+        if (url.pathname === '/api/review/preview') return send(200, await reviews.previewReview(body));
+        if (url.pathname === '/api/review/submit') {
+          const result = await reviews.submitReview(body);
+          return send(200, { ...result, state: reviews.getState() });
+        }
         if (url.pathname === '/api/review/reset' || url.pathname === '/api/review/return') {
           await (url.pathname.endsWith('reset') ? reviews.reset() : reviews.returnToSaved());
           return send(200, { state: reviews.getState() });
