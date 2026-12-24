@@ -13,6 +13,7 @@
       <label class="operator">Operator
         <select id="operator" aria-label="Operator"></select>
       </label>
+      <span id="source" class="source"></span>
       <span id="mode" class="mode"></span>
     </div>
     <div class="run">
@@ -30,7 +31,7 @@
   <nav class="tabs" role="tablist" aria-label="Views">
     <button role="tab" data-tab="accounts" type="button">CRM Accounts <span class="count" id="countAccounts"></span></button>
     <button role="tab" data-tab="listings" type="button">Source Listings <span class="count" id="countListings"></span></button>
-    <button role="tab" data-tab="queue" type="button">Review Queue <span class="count" id="countQueue"></span></button>
+    <button role="tab" data-tab="queue" type="button">Review Queue <span class="count" id="countQueue"></span> <span class="count verify" id="countVerify"></span></button>
   </nav>
 
   <main id="view" tabindex="-1"></main>

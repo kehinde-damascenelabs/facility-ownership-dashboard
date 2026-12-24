@@ -62,27 +62,45 @@ const REVIEW = {
   needs_decision: ['Needs decision', 'warn'], unresolved: ['Unresolved', 'info'], waiting: ['Waiting', 'muted'],
   reconciled: ['Reconciled', 'ok'], no_items: ['Nothing to review', 'muted'],
 };
-const STANCE = { change: ['Ready to approve', 'ok'], keep: ['Recommend no change', 'muted'], none: ['Needs your judgment', 'warn'], wait: ['Waiting', 'muted'] };
+const STANCE = { verify: ['To verify', 'info'], change: ['Ready to approve', 'ok'], keep: ['Recommend no change', 'muted'], none: ['Needs your judgment', 'warn'], wait: ['Waiting', 'muted'] };
 const STATUS = {
   open: ['Needs decision', 'warn'], apply_failed: ['Change failed', 'bad'], unresolved: ['Unresolved', 'info'],
-  approved: ['Approved', 'ok'], rejected: ['Rejected', 'muted'], waiting: ['Waiting', 'muted'],
+  approved: ['Approved', 'ok'], rejected: ['Rejected', 'muted'], waiting: ['Waiting', 'muted'], verify: ['Needs verification', 'info'],
 };
 const KIND = {
   parent: 'Parent company', duplicate: 'Duplicate', create_account: 'Missing account', name: 'Name', address: 'Address', phone: 'Phone',
   administrator: 'Administrator', care: 'Care type', status: 'Status', contact_move: 'Contact', possible_match: 'Possible match',
   not_listed: 'Not on website', possible_successor: 'Possible new operator',
   unconfirmed: ACCOUNT_LINK.unconfirmed[0], unverified: ACCOUNT_LINK.unverified[0],
+  inactive_balance: 'Billing verification', inactive_contact: 'Inactive with a contact', missing_parent: 'No parent company', missing_contact: 'No contact',
+  two_administrators: 'Two administrators', care_type_name: 'Care type from name', parent_name: 'Parent from name', shared_email: 'Shared email',
 };
+// The two kinds of work in the Review Queue. One compares a website with the
+// CRM and takes a decision. The other looks at the CRM alone and is to verify.
+const REVIEW_TYPE = {
+  source: ['Source reconciliation', 'ok', "The operator's website and the CRM say different things. You decide what happens."],
+  crm: ['CRM data quality', 'info', 'Found in the CRM records alone, with no website to compare them with. To verify: it proposes no CRM change.'],
+};
+const PRIORITY = { high: ['High priority', 'bad'], medium: ['Medium priority', 'warn'], low: ['Low priority', 'muted'] };
+const SIGNAL = {
+  conflict: ['Records conflict', 'warn', 'Two recorded facts do not fit together.'],
+  gap: ['Gap to verify', 'muted', 'The CRM does not say. A blank is not an error by itself.'],
+  weak: ['Weak signal', 'muted', 'Read from a name. It proves nothing by itself.'],
+};
+const NO_SOURCE = ['No source connected', 'muted', 'No website is connected for this operator, so its records are not compared with one.'];
 // A possible match is filed in the Review Queue under the same two labels as
 // the Website link column, so the Type filter splits it the same way.
 const typeOf = (item) => (item.kind === 'possible_match' && item.match ? item.match.kind : item.kind);
 const RESULT = { agree: 'Agrees', differ: 'Differs', partial: 'Partly agrees', kept: 'Differs, kept on purpose', uncertain: 'Uncertain', na: 'Not published' };
 
 let S = null;
+// The Review Queue with no filter on.
+const newQueue = (change = {}) => ({ show: 'all', search: '', types: new Set(), priorities: new Set(), kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set(), ...change });
 const ui = {
+  scope: sessionStorage.getItem('operator'),
   tab: 'accounts',
   tables: {},
-  queue: { show: 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set() },
+  queue: newQueue(),
   // reviews: what has been chosen on screen for a facility and not submitted yet.
   // submitted: the submission whose result is shown above the queue.
   // version: goes up whenever a new state is read, so previews are asked for again.
@@ -121,7 +139,8 @@ function adopt(state) {
     ui.drawer = null;
     ui.runError = null;
     // A rehearsal opens on the items there are to decide.
-    ui.queue = { show: state.review.rehearsal ? 'needs' : 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set() };
+    ui.queue = newQueue({ show: state.review.rehearsal ? 'needs' : 'all' });
+    if (!scope().source) ui.scope = state.operator.key;
   }
   S = state;
   ui.version += 1;
@@ -152,10 +171,36 @@ async function switchReview(to) {
   render();
 }
 
+// ---------- operator scope ----------
+
+// What the dashboard is showing: every operator, one of them, or the accounts
+// with no parent company. The server says which accounts belong to which.
+// Only the operator with a website has source listings, items and decisions.
+const scope = () => S.operators.find((o) => o.key === ui.scope) ?? S.operators.find((o) => o.key === S.operator.key);
+const everyone = () => scope().key === 'all';
+const inScope = (x) => everyone() || x.scopes.includes(scope().key);
+const accountsHere = () => S.accounts.filter(inScope);
+const auditHere = () => S.audit.filter(inScope);
+const itemsHere = () => (scope().source ? S.items : []);
+const historyHere = () => (scope().source ? S.history : []);
+// Evidence ties the account to the operator with a website, whoever it is filed under.
+const related = (a) => a.link !== 'unrelated';
+const auditsOf = (id) => auditHere().filter((f) => f.accountIds.includes(id));
+const parentOf = (a) => (a.parent_name || '').replace(' (Parent Account)', '');
+
+function setScope(key) {
+  ui.scope = key;
+  sessionStorage.setItem('operator', key);
+  // Filters and open rows belong to the operator left behind. Unsent choices are kept.
+  ui.tables = {};
+  ui.queue = newQueue();
+  ui.drawer = null;
+}
+
 // ---------- header ----------
 
 const facilities = (n) => (n === 1 ? '1 facility' : `${n} facilities`);
-const openFacilities = () => new Set(S.items.filter(needsDecision).map((i) => i.reviewKey)).size;
+const openFacilities = (items = S.items) => new Set(items.filter(needsDecision).map((i) => i.reviewKey)).size;
 const openSummary = () => `${facilities(openFacilities())} ${openFacilities() === 1 ? 'needs' : 'need'} a decision (${plural(S.counts.open, 'open choice')})`;
 
 // What the latest finished check says, and whether it is a failure.
@@ -176,7 +221,10 @@ function lastResult() {
     const lead = run.trigger === 'reset'
       ? `<b>Rehearsal prepared</b> ${h(when(run.finished_at))} from the website as your saved review last read it`
       : `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)})`;
-    return { html: `${lead} · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${openSummary()}</b>${s.firstRun ? '' : `, ${s.newlyOpen} new in this check`} · ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting on another step` };
+    const toVerify = `${plural(auditHere().length, 'CRM data quality finding')} to verify`;
+    // The website belongs to one operator, so its figures are not shown for the others.
+    if (!scope().source) return { html: `${lead} · ${s.facilityAccounts} facility accounts read · <b>${h(scope().name)}: ${facilities(scope().accounts)}, ${toVerify}</b> · No source connected` };
+    return { html: `${lead} · ${s.listings}${everyone() ? ` ${h(S.operator.name)}` : ''} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${openSummary()}</b>${s.firstRun ? '' : `, ${s.newlyOpen} new in this check`} · ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting on another step · ${toVerify}` };
   }
   return { html: 'A check is running…' };
 }
@@ -196,7 +244,8 @@ function renderRunStatus() {
 }
 
 function renderHeader() {
-  $('#operator').innerHTML = S.operators.map((o) => `<option value="${h(o.key)}"${o.key === S.operator.key ? ' selected' : ''}>${h(o.name)}</option>`).join('');
+  $('#operator').innerHTML = S.operators.map((o) => `<option value="${h(o.key)}"${o.key === scope().key ? ' selected' : ''}>${h(o.name)}${S.hasSnapshot ? ` (${o.accounts})` : ''}</option>`).join('');
+  $('#source').innerHTML = !scope().source ? badge(NO_SOURCE) : everyone() ? `Source: ${h(S.operator.name)} website only` : 'Source: website connected';
   const mode = $('#mode');
   mode.className = `mode ${S.mode.key}`;
   mode.title = S.mode.detail;
@@ -212,11 +261,20 @@ function renderHeader() {
   document.title = S.review.rehearsal ? 'Rehearsal · Facility ownership review' : 'Facility ownership review';
   $('#runBtn').textContent = ui.running ? 'Checking…' : 'Run Check';
 
-  $('#countAccounts').textContent = S.hasSnapshot ? S.accounts.length : '';
-  $('#countListings').textContent = S.hasSnapshot ? S.listings.length : '';
+  $('#countAccounts').textContent = S.hasSnapshot ? accountsHere().length : '';
+  $('#countListings').textContent = !S.hasSnapshot ? '' : scope().source ? S.listings.length : '—';
   const q = $('#countQueue');
-  q.textContent = S.hasSnapshot ? openFacilities() : '';
-  q.className = `count ${S.counts.open ? 'hot' : ''}`;
+  // Facilities with something to decide, and facilities with something to verify.
+  const open = openFacilities(itemsHere());
+  q.textContent = open;
+  q.hidden = !S.hasSnapshot || !scope().source;
+  q.title = `${facilities(open)} to decide`;
+  q.className = `count ${open ? 'hot' : ''}`;
+  const v = $('#countVerify');
+  const verify = S.hasSnapshot ? rowsOf('verify', auditHere().map(fromAudit)).size : 0;
+  v.textContent = verify;
+  v.hidden = !S.hasSnapshot || (!verify && scope().source);
+  v.title = `${facilities(verify)} with a CRM data quality finding to verify`;
   for (const tab of document.querySelectorAll('.tabs button')) tab.setAttribute('aria-selected', String(tab.dataset.tab === ui.tab));
 }
 
@@ -290,31 +348,53 @@ const agreementOfListing = (l) => {
 const additionalCount = (l) => (S.comparisons[l.id]?.records.length ?? 0) - (l.link === 'linked' ? 1 : 0);
 const additionalRecords = (l) => (additionalCount(l) ? plural(additionalCount(l), 'additional record') : '—');
 const toneOfAgreement = (text) => (text === 'All fields agree' ? 'ok' : text === '—' ? 'muted' : 'warn');
-const reviewOf = (row, related) => (related ? REVIEW[row.review] : ['—', 'muted']);
+// Where an account stands: its website review where it has one, and otherwise
+// whether there is something in its CRM record to verify.
+const reviewOf = (a) => (scope().source && related(a) && a.review !== 'no_items' ? REVIEW[a.review] : auditsOf(a.account_id).length ? STATUS.verify : !scope().source && related(a) ? IN_SOURCE : REVIEW.no_items);
+const IN_SOURCE = ['In source reconciliation', 'muted'];
+const reviewCell = (a) => {
+  const n = auditsOf(a.account_id).length;
+  const elsewhere = !scope().source && related(a) ? `<div class="sub">Compared with a website under ${h(S.operator.name)}</div>` : '';
+  return `${badge(reviewOf(a))}${n ? `<div class="sub">${plural(n, 'finding')} to verify</div>` : ''}${elsewhere}`;
+};
+const linkOf = (a) => (related(a) ? ACCOUNT_LINK[a.link] : NO_SOURCE);
 
 function accountsTab() {
+  const { source } = scope();
   const columns = [
     { key: 'name', label: 'Account', text: (a) => a.name, html: (a) => `<b>${h(a.name)}</b><div class="sub">${h(a.billing_street)}, ${h(a.billing_city)}</div>` },
-    { key: 'parent', label: 'Parent in CRM', filter: true, text: (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)' },
+    { key: 'parent', label: 'Parent in CRM', filter: true, text: (a) => parentOf(a) || '(none)' },
     { key: 'state', label: 'State', filter: true, text: (a) => a.billing_state || '—' },
     { key: 'status', label: 'CRM status', filter: true, text: (a) => a.status },
-    { key: 'link', label: 'Website link', filter: true, text: (a) => ACCOUNT_LINK[a.link][0], html: (a) => badge(ACCOUNT_LINK[a.link]) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">${TARGET_LABEL[a.link] ? `${TARGET_LABEL[a.link]}: ` : '→ '}${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
-    { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) },
-    { key: 'review', label: 'Review', filter: true, text: (a) => reviewOf(a, a.link !== 'unrelated')[0], html: (a) => badge(reviewOf(a, a.link !== 'unrelated')) },
+    ...(source ? [{ key: 'link', label: 'Website link', filter: true, text: (a) => linkOf(a)[0], html: (a) => badge(linkOf(a)) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">${TARGET_LABEL[a.link] ? `${TARGET_LABEL[a.link]}: ` : '→ '}${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
+    { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) }] : [
+      { key: 'care', label: 'Care type', filter: true, text: (a) => a.care_type || '—' },
+      { key: 'contacts', label: 'Contacts', filter: true, text: (a) => String(a.contactCount) }]),
+    { key: 'review', label: 'Review', filter: true, text: (a) => reviewOf(a)[0], html: reviewCell },
     { key: 'billing', label: 'Billing', filter: true, text: (a) => (a.billingHold ? 'Revenue + unpaid balance' : '—') },
-    { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
+    { key: 'go', label: '', text: () => '', html: (a) => `<span class="btn small">${source && related(a) ? 'Compare' : 'View'}</span>` },
   ];
   const order = { linked: 0, unconfirmed: 1, unverified: 2, not_listed: 3, successor: 4, legacy: 5, duplicate: 6, ruled_out: 7, unrelated: 8 };
-  const rows = [...S.accounts].sort((a, b) => order[a.link] - order[b.link] || a.name.localeCompare(b.name));
+  const rows = accountsHere().sort((a, b) => (source ? order[a.link] - order[b.link] : 0) || a.name.localeCompare(b.name));
   const c = S.counts;
+  const op = h(S.operator.name);
+  const isNone = scope().key === 'none';
+  const shared = rows.filter(related).length;
   return renderTable({
     id: 'accounts', columns, rows, rowId: (a) => a.account_id,
-    lede: `Every facility account in the CRM (${c.facilityAccounts}; the ${c.parentAccounts} parent-company accounts are left out). <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
+    lede: !source
+      ? `${isNone ? `Every facility account with no parent company in the CRM (${rows.length}).` : `Every facility account filed under ${h(scope().name)} in the CRM (${rows.length}).`} <b>No source connected:</b> there is no website to compare these records with, so what is shown comes from the CRM alone.${shared ? ` Evidence ties ${shared} of them to ${op}, and that comparison is under ${op}.` : ''}`
+      : `${everyone() ? `Every facility account in the CRM (${c.facilityAccounts}), each shown once. The ${c.parentAccounts} parent-company accounts are left out. Only ${op} has a website connected, so the website columns speak for the ${shared} accounts tied to it.`
+        : `Every CRM account filed under ${op}, and every account that evidence ties to it, whoever it is filed under (${rows.length} of the ${c.facilityAccounts} in the CRM).`} <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
   });
 }
 
 function listingsTab() {
+  if (!scope().source) {
+    return `<div class="empty"><b>No source connected</b><br>${scope().key === 'none' ? 'These accounts have no parent company, so there is no operator website to read.' : `No website is connected for ${h(scope().name)}, so there are no source listings and nothing is compared with one.`} Its CRM records are under <b>CRM Accounts</b>, and what is worth verifying in them is under <b>Review Queue</b>.</div>`;
+  }
   const columns = [
+    ...(everyone() ? [{ key: 'operator', label: 'Operator', filter: true, text: () => S.operator.name }] : []),
     { key: 'name', label: 'Community', text: (l) => l.name, html: (l) => `<b>${h(l.name)}</b><div class="sub">${h(l.street)}</div>` },
     { key: 'city', label: 'City', text: (l) => l.city },
     { key: 'state', label: 'State', filter: true, text: (l) => l.state },
@@ -331,7 +411,7 @@ function listingsTab() {
   const c = S.counts;
   return renderTable({
     id: 'listings', columns, rows: S.listings, rowId: (l) => l.id,
-    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees. Unconfirmed match, where some records share details and none is confirmed: ${c.listingsUnconfirmed}. No account: ${c.listingsMissing}.`,
+    lede: `${everyone() ? `Source listings come from <b>${h(S.operator.name)}</b>, the only operator with a website connected. ` : ''}Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees. Unconfirmed match, where some records share details and none is confirmed: ${c.listingsUnconfirmed}. No account: ${c.listingsMissing}.`,
   });
 }
 
@@ -342,6 +422,7 @@ function listingsTab() {
 const VIEWS = [
   ['all', 'All items', 'Every facility with a finding, decided or not.', 'There are no review items.'],
   ['needs', 'Needs decision', 'Facilities with something you can decide now. Open one to review it and submit your choices together.', 'Nothing needs a decision.'],
+  ['verify', 'Needs verification', 'CRM data quality findings: what the CRM records alone leave in doubt, and what would settle it. None of them changes the CRM.', 'There is nothing to verify.'],
   ['approved', 'Approved', 'What was approved and what each approval did to the CRM, with one row for each account.', 'Nothing has been approved yet.'],
   ['rejected', 'Rejected', 'Proposals that were turned down, including CRM values that were kept.', 'Nothing has been rejected.'],
   ['unresolved', 'Unresolved', 'Facilities with a question that still needs more evidence.', 'Nothing is unresolved.'],
@@ -356,6 +437,7 @@ const facilityOf = (e) => e.reviewKey;
 const ROWS = {
   all: { by: facilityOf, holds: 'finding' },
   needs: { by: facilityOf, holds: 'open choice' },
+  verify: { by: facilityOf, holds: 'finding' },
   approved: { by: groupIdOf, holds: 'approval' },
   rejected: { by: (e) => e.id, holds: 'item' },
   unresolved: { by: facilityOf, holds: 'unresolved question' },
@@ -399,22 +481,38 @@ const fromItem = (item) => ({
 });
 const fromRecord = (d) => ({ ...d, id: `history-${d.id}`, item: null, record: d, status: STATUS_OF[d.decision], outcome: OUTCOME[d.applyStatus] });
 
+// A CRM data quality finding. Under an operator with a website it stays with the
+// facility it belongs to. Elsewhere it is a row of its own account.
+function fromAudit(f) {
+  const a = S.accounts.find((x) => f.accountIds.includes(x.account_id) && inScope(x));
+  const place = `${a.billing_city}, ${a.billing_state}`;
+  return {
+    ...f, ...(scope().source ? {} : { reviewKey: `account:${a.account_id}`, reviewName: a.name, reviewPlace: place }),
+    id: f.key, audit: f, item: null, record: null, status: 'verify', stance: 'verify', outcome: 'To verify',
+    accountId: a.account_id, accountName: a.name, facilityName: a.name, facilityPlace: place, crmValue: parentOf(a), siteValue: '',
+  };
+}
+
 function queueViews() {
-  const current = new Set(S.items.map((i) => i.key));
-  const standing = S.history.filter((d) => d.standing);
+  const items = itemsHere();
+  const history = historyHere();
+  const current = new Set(items.map((i) => i.key));
+  const verify = auditHere().map(fromAudit);
+  const standing = history.filter((d) => d.standing);
   // A choice that was never attempted did not settle anything, so it is only history.
-  const all = [...S.items.map(fromItem), ...standing.filter((d) => !current.has(d.key) && d.applyStatus !== 'not_attempted').map(fromRecord)];
+  const all = [...items.map(fromItem), ...standing.filter((d) => !current.has(d.key) && d.applyStatus !== 'not_attempted').map(fromRecord), ...verify];
   const withStatus = (...statuses) => all.filter((e) => statuses.includes(e.status));
   // An approval saved while writes were off leaves its item open. It is still an approval.
   const unsent = standing.filter((d) => d.decision === 'approve' && d.applyStatus === 'not_sent' && current.has(d.key));
   return {
     all,
     needs: withStatus('open', 'apply_failed'),
+    verify,
     // Each carries the saved approval, which says what it changed.
     approved: [...withStatus('approved'), ...unsent.map(fromRecord)].map((e) => ({ ...e, approval: e.record ?? S.history.find((d) => d.id === e.item.decision.id) })),
     rejected: withStatus('rejected'),
     unresolved: withStatus('unresolved'),
-    history: S.history.map(fromRecord),
+    history: history.map(fromRecord),
   };
 }
 
@@ -797,7 +895,7 @@ function reviewHtml(facility) {
   const recommended = fields.filter((i) => wanted(i) && (ready(draft, i) || fields.some((f) => f.key === i.after && wanted(f) && f.stance === 'change')));
   const { comparison } = draft.seen;
   const showing = new Set(draft.seen.items.filter((i) => [...matches, ...duplicates, ...fields, ...later].includes(i)).map((i) => i.key));
-  const settled = queueViews().all.filter((e) => e.reviewKey === facility && !needsDecision(e) && e.status !== 'waiting' && !showing.has(e.key));
+  const settled = queueViews().all.filter((e) => e.reviewKey === facility && !e.audit && !needsDecision(e) && e.status !== 'waiting' && !showing.has(e.key));
   const required = noteNeeded(draft, steps);
   const changes = steps.filter((s) => s.choice === 'update').length;
   const asks = matches.length || duplicates.length || fields.length;
@@ -833,32 +931,61 @@ function reviewHtml(facility) {
   </div>`;
 }
 
-// All items, Needs decision and Unresolved: one row for each facility. A row
+// CRM data quality findings of one facility. There is nothing to choose: each
+// says what was seen, how much it weighs and what would confirm it.
+function auditHtml(facility) {
+  const list = auditHere().map(fromAudit).filter((e) => e.reviewKey === facility);
+  if (!list.length) return '';
+  return `<div class="review"><div class="question">
+    <h5>${badge(REVIEW_TYPE.crm)} <span class="sub">To verify. Nothing here changes the CRM.</span></h5>
+    ${list.map(({ audit: f }) => `<div class="finding">
+      <b>${h(f.title)}</b> ${badge(PRIORITY[f.priority])} ${badge(SIGNAL[f.signal])}
+      ${f.accountIds.map((id) => S.accounts.find((a) => a.account_id === id)).map((a) => `<div class="sub">${accountTag(a.account_id, a.name)} · ${h(parentOf(a) || 'No parent company')} · ${h(a.status)} · ${h(a.care_type || 'no care type')} · ${plural(a.contactCount, 'contact')}</div>`).join('')}
+      <b class="label">Evidence</b>${evidenceList(null, f.evidence)}
+      <b class="label">What would confirm it</b><div>${h(f.confirm)}</div>
+    </div>`).join('')}
+  </div></div>`;
+}
+// Whether the operator with a website has anything to show for this facility.
+const hasReview = (facility) => itemsHere().some((i) => i.reviewKey === facility) || historyHere().some((d) => d.standing && d.reviewKey === facility);
+// What comes first in All items: a billing problem, then what can be decided, then the rest by priority.
+const RANK = (entries) => {
+  const has = (p) => entries.some((e) => e.audit?.priority === p);
+  return has('high') ? 0 : entries.some(needsDecision) ? 1 : has('medium') ? 2 : has('low') ? 3 : 4;
+};
+
+// All items, Needs decision, Needs verification and Unresolved: one row for each facility. A row
 // opens the whole review of that facility, whichever view it is opened from.
 function facilityTable(view, shown) {
   let list = [...rowsOf(view, shown)];
-  if (view === 'all') list = [...list.filter(([, es]) => es.some(needsDecision)), ...list.filter(([, es]) => !es.some(needsDecision))];
+  if (['all', 'verify'].includes(view)) list = list.sort(([, a], [, b]) => RANK(a) - RANK(b));
   const rows = list.map(([facility, entries]) => {
     const [first] = entries;
     const open = entries.filter(needsDecision);
-    const others = [...tally(entries.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
-    const records = S.comparisons[facility]?.records.map((r) => r.account) ?? [];
-    const beside = S.accounts.filter((a) => a.facilityKey === facility);
+    const verify = entries.filter((e) => e.audit);
+    const own = entries.filter((e) => !e.audit);
+    const priority = ['high', 'medium', 'low'].find((p) => verify.some((e) => e.audit.priority === p));
+    const account = facility.startsWith('account:') ? S.accounts.find((a) => a.account_id === facility.slice(8)) : null;
+    const titles = (list) => h([...new Set(list.map((e) => e.title))].join(' · '));
+    const others = [...tally(own.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
+    const records = own.length ? S.comparisons[facility]?.records.map((r) => r.account) ?? [] : [];
+    const beside = own.length ? S.accounts.filter((a) => a.facilityKey === facility) : [];
     const ids = [...new Set([...records, ...beside].map((a) => a.account_id).concat(entries.map((e) => e.accountId)).filter(Boolean))];
     return {
       id: rowIdOf(facility), name: first.reviewName,
       cells: [
-        `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div><div class="sub">${facility.startsWith('account:') ? 'CRM account, not on the website' : `Listing ${h(facility)}`}</div>`,
+        `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div><div class="sub">${!account ? `Listing ${h(facility)}` : scope().source && related(account) ? 'CRM account, not on the website' : `CRM account · ${h(parentOf(account) || 'No parent company')}`}</div>`,
         ids.map((id) => `<div>${accountTag(id)}</div>`).join('') || '<span class="sub">No CRM account</span>',
-        `${badge(open.length ? [plural(open.length, 'open choice'), 'warn'] : ['None to decide', 'muted'])}<div class="sub">${h(others)}</div>`,
-        `<div class="clamp">${h([...new Set((open.length ? open : entries).map((e) => e.title))].join(' · '))}</div>`,
+        `${own.length ? `<div>${badge(open.length ? [plural(open.length, 'open choice'), 'warn'] : ['None to decide', 'muted'])}</div>` : ''}${verify.length ? `<div>${badge([`${verify.length} to verify`, 'info'])} ${badge(PRIORITY[priority])}</div>` : ''}<div class="sub">${h(others)}</div>`,
+        `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}<div class="clamp">${titles(open.length ? open : own)}</div></div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}<div class="clamp">${titles(verify)}</div></div>` : ''}`,
       ],
-      detail: () => reviewHtml(facility),
+      // Opened from Needs verification, what there is to verify comes first.
+      detail: () => `${view === 'verify' ? auditHtml(facility) : ''}${hasReview(facility) ? reviewHtml(facility) : `<div class="facility-bar"><span class="spacer"></span><button class="btn small" data-act="open-compare" data-kind="accounts" data-id="${h(entries[0].accountId)}" type="button">View CRM record</button></div>`}${view === 'verify' ? '' : auditHtml(facility)}`,
     };
   });
   return {
     count: countText(view, rows.length, shown.length),
-    html: queueTable([['Facility', 'c-facility'], ['CRM accounts', 'c-account'], ['Open choices', 'c-status'], ['About', '']], rows, 'grouped'),
+    html: queueTable([['Facility', 'c-facility'], ['CRM accounts', 'c-account'], ['Status', 'c-status'], ['About', '']], rows, 'grouped'),
   };
 }
 
@@ -1011,26 +1138,36 @@ function historyHtml(d) {
 
 function queueTab() {
   const views = queueViews();
-  const [view, , sentence, empty] = VIEWS.find(([key]) => key === ui.queue.show);
+  // Without a website there is nothing to decide, so the views of decisions are left out.
+  const offered = VIEWS.filter(([key]) => scope().source || ['all', 'verify'].includes(key));
+  const [view, , sentence, empty] = offered.find(([key]) => key === ui.queue.show) ?? offered[0];
   // A badge counts the rows its view shows with no filter on.
   const countOf = (key) => rowsOf(key, views[key]).size;
-  const pillsHtml = `<div class="pills">${VIEWS.map(([key, label]) => `<button class="pill" data-act="queue-show" data-show="${key}" aria-pressed="${view === key}" type="button">${h(label)}<b>${countOf(key)}</b></button>`).join('')}</div>`;
+  const pillsHtml = `<div class="pills">${offered.map(([key, label]) => `<button class="pill" data-act="queue-show" data-show="${key}" aria-pressed="${view === key}" type="button">${h(label)}<b>${countOf(key)}</b></button>`).join('')}</div>`;
 
   const needle = ui.queue.search.trim().toLowerCase();
   const base = views[view];
-  const shown = base.filter((e) => (!ui.queue.kinds.size || ui.queue.kinds.has(typeOf(e)))
+  const reviewType = (e) => (e.audit ? 'crm' : 'source');
+  const shown = base.filter((e) => (!ui.queue.types.size || ui.queue.types.has(reviewType(e)))
+    && (!ui.queue.priorities.size || ui.queue.priorities.has(e.audit?.priority))
+    && (!ui.queue.kinds.size || ui.queue.kinds.has(typeOf(e)))
     && (!ui.queue.stances.size || ui.queue.stances.has(e.stance))
     && (!ui.queue.outcomes.size || ui.queue.outcomes.has(e.outcome))
     && (!ui.queue.facility || e.reviewKey === ui.queue.facility)
-    && (!needle || `${e.accountId ?? ''} ${e.reviewKey} ${e.reviewName} ${e.facilityName} ${e.facilityPlace} ${e.title} ${KIND[typeOf(e)]} ${e.crmValue} ${e.siteValue} ${e.accountName ?? ''} ${e.outcome}`.toLowerCase().includes(needle)));
+    && (!needle || `${e.accountId ?? ''} ${e.reviewKey} ${e.reviewName} ${e.facilityName} ${e.facilityPlace} ${e.title} ${KIND[typeOf(e)]} ${e.crmValue} ${e.siteValue} ${e.accountName ?? ''} ${e.outcome} ${REVIEW_TYPE[reviewType(e)][0]}`.toLowerCase().includes(needle)));
   const kinds = [...tally(base, typeOf)].map(([k, n]) => [k, KIND[k], n]).sort((a, b) => a[1].localeCompare(b[1]));
   const stances = [...tally(base, (e) => e.stance)].map(([k, n]) => [k, STANCE[k][0], n]);
   // "No CRM change" is always offered, so it can be picked in any view.
   const outcomes = [...new Map([['No CRM change', 0], ...tally(base, (e) => e.outcome)])].map(([k, n]) => [k, k, n]).sort((a, b) => a[1].localeCompare(b[1]));
 
+  const types = [...tally(base, reviewType)].map(([k, n]) => [k, REVIEW_TYPE[k][0], n]);
+  const priorities = Object.keys(PRIORITY).map((k) => [k, PRIORITY[k][0], base.filter((e) => e.audit?.priority === k).length]);
+
   const chips = [];
   if (needle) chips.push(`<button class="chip" data-act="queue-clear-search" type="button">Search: ${h(ui.queue.search)} <span>×</span></button>`);
   if (ui.queue.facility) chips.push(`<button class="chip" data-act="queue-clear-facility" type="button">Facility: ${h(views.all.find((e) => e.reviewKey === ui.queue.facility)?.reviewName ?? 'selected')} <span>×</span></button>`);
+  for (const k of ui.queue.types) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="types" data-value="${h(k)}" type="button">Review type: ${h(REVIEW_TYPE[k][0])} <span>×</span></button>`);
+  for (const k of ui.queue.priorities) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="priorities" data-value="${h(k)}" type="button">${h(PRIORITY[k][0])} <span>×</span></button>`);
   for (const k of ui.queue.kinds) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="kinds" data-value="${h(k)}" type="button">Type: ${h(KIND[k])} <span>×</span></button>`);
   for (const k of ui.queue.stances) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="stances" data-value="${h(k)}" type="button">Tool's position: ${h(STANCE[k][0])} <span>×</span></button>`);
   for (const k of ui.queue.outcomes) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="outcomes" data-value="${h(k)}" type="button">${view === 'approved' ? 'Status' : 'Outcome'}: ${h(k)} <span>×</span></button>`);
@@ -1050,16 +1187,19 @@ function queueTab() {
     ({ count: counted, html: table } = view === 'approved' ? approvedTable(shown) : view === 'history' ? historyTable(shown) : facilityTable(view, shown));
   }
 
-  return `${pillsHtml}<p class="lede">${h(sentence)}</p>
+  const tied = scope().source ? 0 : accountsHere().filter(related).length;
+  return `${pillsHtml}<p class="lede">${h(sentence)}${tied ? ` Evidence ties ${tied} of these accounts to ${h(S.operator.name)}. <button class="linkish" data-act="set-scope" data-operator="${h(S.operator.key)}" type="button">See that review</button>` : ''}</p>
     <div class="toolbar">
       <input class="search" id="search-queue" data-act="queue-search" type="search" placeholder="Search facilities and items" value="${h(ui.queue.search)}" aria-label="Search the review queue">
+      ${queueFilterMenu('types', 'Review type', types, ui.queue.types)}
       ${queueFilterMenu('kinds', 'Type', kinds, ui.queue.kinds)}
-      ${queueFilterMenu('stances', "Tool's position", stances, ui.queue.stances)}
-      ${queueFilterMenu('outcomes', view === 'approved' ? 'Status' : 'Outcome', outcomes, ui.queue.outcomes)}
+      ${['all', 'verify'].includes(view) ? queueFilterMenu('priorities', 'Priority', priorities, ui.queue.priorities) : ''}
+      ${view === 'verify' || !scope().source ? '' : `${queueFilterMenu('stances', "Tool's position", stances, ui.queue.stances)}
+      ${queueFilterMenu('outcomes', view === 'approved' ? 'Status' : 'Outcome', outcomes, ui.queue.outcomes)}`}
       <span class="shown">${h(counted)}</span>
       <div class="chips">${chips.join('')}${chips.length ? '<button class="btn small" data-act="queue-clear-all" type="button">Clear all filters</button>' : ''}</div>
     </div>
-    ${ui.submitted && view !== 'history' ? submittedHtml() : ''}
+    ${ui.submitted && scope().source && view !== 'history' ? submittedHtml() : ''}
     ${shown.length ? table : `<div class="empty">${base.length ? 'Nothing matches these filters.' : h(empty)}</div>`}`;
 }
 
@@ -1084,19 +1224,24 @@ function comparisonTable({ listing, records }, opened) {
   return `<div class="compare"><table><thead>${head}</thead><tbody>${body}${basis}</tbody></table></div>`;
 }
 
+// The row an account's website review is under.
+const reviewKeyOf = (a) => S.items.find((i) => i.accountId === a.account_id)?.reviewKey ?? a.facilityKey ?? a.listingId ?? `account:${a.account_id}`;
+
 function drawerHtml() {
   const { kind, id } = ui.drawer;
   let listingId = kind === 'listings' ? id : null;
   let account = null;
   if (kind === 'accounts') {
     account = S.accounts.find((a) => a.account_id === id);
-    listingId = account?.listingId ?? null;
+    // Under an operator with no website the record is shown by itself.
+    listingId = scope().source ? account?.listingId ?? null : null;
   }
   if (kind === 'facility') {
     if (id.startsWith('account:')) account = S.accounts.find((a) => a.account_id === id.slice(8));
     else listingId = id;
   }
   const close = '<button class="btn small close" data-act="close-drawer" type="button">Close</button>';
+  const verify = (id) => (auditsOf(id).length ? `<h3>CRM data quality: to verify (${auditsOf(id).length})</h3><ul class="why">${auditsOf(id).map((f) => `<li class="info"><b>${h(f.title)}</b> ${badge(PRIORITY[f.priority])} <span class="sub">${h(f.confirm)}</span></li>`).join('')}</ul>` : '');
   const items = (facilityKey) => {
     const review = S.items.find((i) => i.facilityKey === facilityKey)?.reviewKey ?? facilityKey;
     const list = S.items.filter((i) => i.reviewKey === review);
@@ -1120,7 +1265,7 @@ function drawerHtml() {
     return `${close}<h2>${h(listing.name)}</h2><div class="sub">${h(`${listing.street}, ${listing.city}, ${listing.state} ${listing.zip}`)} · ${badge(LISTING_LINK[S.listings.find((l) => l.id === listingId).link])}</div>
       ${flagged}
       ${records.length ? `${comparisonTable(S.comparisons[listingId], opened)}${legend}` : '<p class="empty">Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.</p>'}
-      ${items(listingId)}`;
+      ${items(listingId)}${records.map((r) => verify(r.account.account_id)).join('')}`;
   }
 
   if (account) {
@@ -1130,12 +1275,15 @@ function drawerHtml() {
     // A legacy account or a duplicate points to the account now in use. That
     // account is always shown next to it, whether or not the addresses match.
     const target = account.pointsTo ? S.accounts.find((a) => a.account_id === account.pointsTo) ?? null : null;
+    // Whether there is a website that has something to say about this record.
+    const own = scope().source && related(account);
     const columns = [account, ...(target ? [target] : []), ...neighbours.filter((a) => a !== target)];
     const rows = [['Name', (a) => a.name], ['Parent company', (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)'], ['Address', (a) => `${a.billing_street}, ${a.billing_city}, ${a.billing_state} ${a.billing_zip}`], ['Phone', (a) => a.phone], ['Care type', (a) => a.care_type], ['CRM status', (a) => a.status], ['Contacts', (a) => String(a.contactCount)]];
-    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(ACCOUNT_LINK[account.link])} ${account.link === 'unrelated' ? `Nothing ties this record to a community on ${h(S.operator.name)}'s website.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.link === 'legacy' ? `Kept for billing. The current account is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through chow_current_account.` : account.link === 'duplicate' ? `Marked as a duplicate. The account that was kept is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through duplicate_of_account.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
-      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a) => `<th${a === account ? ' class="opened"' : ''}>${h(a.name)} ${a === account ? badge(ACCOUNT_LINK[a.link]) : ''}${a === target ? ` ${badge([TARGET_LABEL[account.link] ?? 'Linked account', 'ok'])}` : ''}${neighbours.includes(a) ? ` ${badge(['same street number and ZIP', 'warn'])}` : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
+    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(own ? ACCOUNT_LINK[account.link] : NO_SOURCE)} ${!own ? `${parentOf(account) ? `Filed under ${h(parentOf(account))}` : 'No parent company in the CRM'}. This is the CRM record alone, with no website to compare it with.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.link === 'legacy' ? `Kept for billing. The current account is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through chow_current_account.` : account.link === 'duplicate' ? `Marked as a duplicate. The account that was kept is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through duplicate_of_account.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
+      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a) => `<th${a === account ? ' class="opened"' : ''}>${h(a.name)} ${a === account && own ? badge(ACCOUNT_LINK[a.link]) : ''}${a === target ? ` ${badge([TARGET_LABEL[account.link] ?? 'Linked account', 'ok'])}` : ''}${neighbours.includes(a) ? ` ${badge(['same street number and ZIP', 'warn'])}` : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(([label, get]) => `<tr><td>${label}</td>${columns.map((a) => `<td>${h(get(a))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      ${items(facilityKey)}`;
+      ${own ? items(facilityKey) : ''}${verify(account.account_id)}
+      ${!own && related(account) ? `<p>Evidence ties this account to ${h(S.operator.name)}. <button class="btn small" data-act="open-review" data-facility="${h(reviewKeyOf(account))}" type="button">Open it under ${h(S.operator.name)}</button></p>` : ''}`;
   }
   return `${close}<p>Nothing to compare.</p>`;
 }
@@ -1159,7 +1307,7 @@ function render() {
   if (ui.drawer && S.hasSnapshot) drawer.innerHTML = drawerHtml();
   // A review that is open asks for its preview, and is drawn again when it arrives.
   if (S.hasSnapshot && ui.tab === 'queue') {
-    for (const id of ui.queue.open) if (id.startsWith('facility:') && document.getElementById(`row-${id}`)) look(id.slice(9));
+    for (const id of ui.queue.open) if (id.startsWith('facility:') && hasReview(id.slice(9)) && document.getElementById(`row-${id}`)) look(id.slice(9));
   }
   if (focus) {
     const el = document.getElementById(focus.id);
@@ -1194,7 +1342,9 @@ async function runCheck() {
 function openReview(facility) {
   ui.drawer = null;
   ui.tab = 'queue';
-  ui.queue = { show: 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set([rowIdOf(facility)]) };
+  // A review is under the operator with the website, also when it was opened from another one.
+  if (!scope().source) setScope(S.operator.key);
+  ui.queue = newQueue({ open: new Set([rowIdOf(facility)]) });
   render();
   document.getElementById(`row-${rowIdOf(facility)}`)?.scrollIntoView({ block: 'start' });
   document.getElementById(`row-${rowIdOf(facility)}`)?.focus({ preventScroll: true });
@@ -1275,7 +1425,7 @@ document.addEventListener('click', (event) => {
       const item = S.items.find((i) => i.key === el.dataset.key);
       if (item) { draftOf(item.reviewKey).editing.add(item.key); openReview(item.reviewKey); return; }
     }
-    else if (act === 'show-submission') { ui.queue = { show: 'history', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set([`submission:${ui.submitted}`]) }; }
+    else if (act === 'show-submission') { ui.queue = newQueue({ show: 'history', open: new Set([`submission:${ui.submitted}`]) }); }
     else if (act === 'dismiss-submission') ui.submitted = null;
     else if (act === 'clear-review') ui.reviews.delete(el.dataset.facility);
     else if (act === 'select-recommended') {
@@ -1293,7 +1443,8 @@ document.addEventListener('click', (event) => {
     else if (act === 'queue-drop') ui.queue[el.dataset.menuName].delete(el.dataset.value);
     else if (act === 'queue-clear-search') ui.queue.search = '';
     else if (act === 'queue-clear-facility') ui.queue.facility = null;
-    else if (act === 'queue-clear-all') { ui.queue.search = ''; ui.queue.facility = null; ui.queue.kinds = new Set(); ui.queue.stances = new Set(); ui.queue.outcomes = new Set(); }
+    else if (act === 'queue-clear-all') ui.queue = newQueue({ show: ui.queue.show, open: ui.queue.open });
+    else if (act === 'set-scope') setScope(el.dataset.operator);
     else if (act === 'reset-review' || act === 'return-review') { switchReview(act === 'reset-review' ? 'reset' : 'return'); return; }
   }
   render();
@@ -1301,6 +1452,7 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const el = event.target;
+  if (el.id === 'operator') { setScope(el.value); render(); }
   if (['answer', 'keep', 'choose'].includes(el.dataset.act)) {
     const draft = draftOf(el.dataset.facility);
     const { key } = el.dataset;
