@@ -16,7 +16,8 @@ function summaryOf(action) {
   if (action.type === 'create_contact') return 'Add contact';
   if (action.type === 'update_contact') return 'Update contact title';
   if (action.type === 'move_contact') return 'Move contact';
-  if (action.type !== 'update_account') return 'No CRM change';
+  if (action.type === 'confirm_identity') return 'Confirm same facility';
+  if (action.type !== 'update_account') return 'Keep as is';
   const set = action.set;
   if (set.duplicate_of_account) return 'Mark as duplicate';
   if (set.chow_current_account) return 'Link to current account';

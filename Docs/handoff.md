@@ -39,6 +39,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: reorganize the Review Queue views and show each decision's outcome (the commit after `b30db6c`) | All items (default), Needs decision, Approved, Rejected, Unresolved, History. Applied approvals stay visible in Approved and All items; an Outcome filter includes No CRM change; a waiting item names the step that comes first. Matching and saved decisions are unchanged |
 | feat: show a progress bar while a check runs (after the Review Queue views commit) | A pulsing bar beside the status from the click until the check finishes or fails, with the last result still shown; still under reduced motion. Display only |
 | feat: group review decisions by CRM account (after the progress bar commit) | All items, History and a new Applied to CRM view have one expandable row per account ID; findings with no account stay under their listing. Applied to CRM shows each change before and after with its read-back. Filters apply to items before grouping. Display only: matching and saved decisions are unchanged |
+| feat: group Approved by account (after the account grouping commit) | The separate Applied to CRM view is gone. Approved has one row per account with Status and Decision columns; Applied to CRM is one of its statuses, filterable. Display only |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 

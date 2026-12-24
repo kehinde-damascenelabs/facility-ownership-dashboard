@@ -31,5 +31,6 @@ test('a moved contact names both accounts, and an ownership change names the new
 });
 
 test('an action that sends nothing lists no change', () => {
-  assert.deepEqual(describe({ action: { type: 'none' } }), { summary: 'No CRM change', changes: [] });
+  assert.deepEqual(describe({ action: { type: 'none' } }), { summary: 'Keep as is', changes: [] });
+  assert.equal(describe({ action: { type: 'confirm_identity' } }).summary, 'Confirm same facility');
 });
