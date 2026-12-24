@@ -139,7 +139,7 @@ async function changeOfOwnership(action, crm, ctx) {
     if (!expected) throw new StaleError(`${old.name} already points to another account (${old.chow_current_account}). Nothing was sent. Run a new check.`);
     ctx.step(`${old.name} already points to ${current.account_id}. Nothing was sent.`);
     ctx.records.accounts.push(old, current);
-    return;
+    return current;
   }
   if (!same(old.parent_id, action.expect.parent_id)) throw new StaleError(`${old.name} has a different parent than when this was reviewed. Nothing was sent. Run a new check.`);
   if (!hasBillingHold(old)) throw new StaleError(`${old.name} no longer has both revenue and an unpaid balance, so the keep-and-create rule may not apply. Nothing was sent. Run a new check.`);
@@ -152,6 +152,7 @@ async function changeOfOwnership(action, crm, ctx) {
   ctx.records.accounts.push(after);
   assertFields(after, { chow_current_account: fresh.account_id, parent_id: old.parent_id, status: old.status }, `the link on ${old.name}`);
   ctx.step(`Read back and confirmed: ${old.name} keeps its parent and status, and chow_current_account = "${fresh.account_id}".`);
+  return fresh;
 }
 
 async function createContact(action, crm, ctx) {
@@ -244,8 +245,10 @@ export async function applyAction(action, crm, { today = new Date().toISOString(
   try {
     const handler = HANDLERS[action.type];
     if (!handler) throw new Error(`Unknown action "${action.type}".`);
-    await handler(action, crm, ctx);
-    return { status: 'applied', steps, records: ctx.records, created: ctx.created };
+    // The account a create or an ownership change ended up with, whether it was
+    // made now or found. A step that relies on it needs its real ID.
+    const account = await handler(action, crm, ctx);
+    return { status: 'applied', steps, records: ctx.records, created: ctx.created, ...(account ? { account: account.account_id } : {}) };
   } catch (error) {
     steps.push(`Stopped: ${error.message}`);
     return { status: 'failed', steps, records: ctx.records, created: ctx.created, error: error.message, stale: error instanceof StaleError, billing: error instanceof BillingError };

@@ -6,6 +6,7 @@
 // as history. That one rule is what makes daily reruns quiet but not blind.
 import { evaluate } from '../match/findings.js';
 import { describeChange } from './changes.js';
+import { imagine } from './imagine.js';
 
 const latestByKey = (decisions) => {
   const map = new Map();
@@ -48,12 +49,14 @@ export function statusFor(item, decision, target) {
         : 'The evidence or the proposed change is different from what was decided before, so it needs a fresh decision.',
     };
   }
+  // Whatever was chosen, it was never carried out, so it does not stand.
+  if (decision.apply_status === 'not_attempted') return { status: 'open', decision: null, previous: brief(decision), reopened: `This was chosen in an earlier submission and not attempted. ${decision.apply_detail?.error ?? ''} It still needs a choice.` };
   if (decision.decision === 'reject') return { status: 'rejected', decision: brief(decision), previous: null, reopened: null };
   if (decision.decision === 'unresolved') return { status: 'unresolved', decision: brief(decision), previous: null, reopened: null };
   switch (decision.apply_status) {
     case 'local': return { status: 'approved', decision: brief(decision), previous: null, reopened: null };
     case 'failed': return { status: 'apply_failed', decision: brief(decision), previous: null, reopened: null };
-    case 'not_attempted': return { status: 'open', decision: null, previous: brief(decision), reopened: `This was chosen in an earlier submission and not attempted. ${decision.apply_detail?.error ?? ''} It still needs a choice.` };
+    case 'not_needed': return { status: 'open', decision: null, previous: brief(decision), reopened: 'An earlier step of the same submission had already settled this, but the difference is back.' };
     case 'not_sent': return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was approved while writes were switched off, so nothing was sent. It is never sent later: approve it again to send it.' };
     // Applied, yet the difference is back: the CRM no longer has the change.
     default: return { status: 'open', decision: null, previous: brief(decision), reopened: 'This was applied before, but the CRM shows the earlier value again.' };
@@ -65,6 +68,7 @@ export function statusFor(item, decision, target) {
 // preview read-only.
 //   identity  Map of "listing|account" to 'same', 'different' or 'unresolved'
 //   keep      Map of listing to the account to keep, or null for no choice
+//   after     an item to treat as already carried out (see imagine.js)
 // memo: an object shared by calls on the same snapshot, so the part that does
 // not depend on any answer is worked out once.
 export function buildState({ operator, snapshot, decisions, target, pending = {}, memo = {} }) {
@@ -73,6 +77,15 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
   // is only shown as history on an item that has no decision here.
   const latest = latestByKey(decisions.filter((d) => !target || d.target === target));
   for (const [key, d] of latestByKey(decisions)) if (!latest.has(key)) latest.set(key, d);
+  // Imagined changes are worked on in a copy and share the first pass per change.
+  const { after = null } = pending;
+  if (after) {
+    memo.after ??= new Map();
+    const change = JSON.stringify([after.listingId, after.action]);
+    if (!memo.after.has(change)) memo.after.set(change, { snapshot: imagine(snapshot, after) });
+    memo = memo.after.get(change);
+    snapshot = memo.snapshot;
+  }
   const input = { operator, listings: snapshot.listings, accounts: snapshot.accounts, contacts: snapshot.contacts, siteContext: snapshot.siteContext };
 
   // First pass without reviewer rulings, to learn which rulings still apply.
@@ -162,7 +175,7 @@ const historyRow = (d, target, nameOf) => ({
   facilityKey: d.item.facilityKey, facilityPlace: d.item.facilityPlace, stance: d.item.stance, match: d.item.match ?? null,
   // The account the decision belongs to. One that created an account belongs to
   // the account it created.
-  accountId: d.item.accountId ?? d.apply_detail?.created?.find((c) => c.type === 'account')?.id ?? null,
+  accountId: d.item.accountId ?? d.apply_detail?.account ?? d.apply_detail?.created?.find((c) => c.type === 'account')?.id ?? null,
   here: !target || d.target === target,
   // Set when the decision was one of several sent together: which submission,
   // what was chosen, and what that submission left open.

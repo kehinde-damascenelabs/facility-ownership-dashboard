@@ -6,7 +6,7 @@ import { describeMode } from './config.js';
 import { openStore } from './review/store.js';
 import { buildState } from './review/state.js';
 import { applyAction, LOCAL_ACTIONS } from './review/apply.js';
-import { plan, preview, blockedBy } from './review/submit.js';
+import { plan, preview, blockedBy, realise, unsent } from './review/submit.js';
 import { UserError } from './errors.js';
 import { runCheck } from './pipeline.js';
 import { scrapeBellhaven } from './site/bellhaven.js';
@@ -100,12 +100,14 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
 
   // Carries out one decision and saves it with its result. blocked is the reason
   // it must not be attempted, when an earlier step of its submission failed.
-  async function carryOut(item, decision, why, { submission = null, blocked = null } = {}) {
+  // gone means an earlier step already left nothing to do.
+  async function carryOut(item, decision, why, { submission = null, blocked = null, gone = false } = {}) {
     // An approval is carried out in the same step as the click, against the
     // CRM this app points at right now, or not at all. Nothing ever sends a
     // saved approval later.
     let apply = { status: 'none', steps: [] };
     if (blocked) apply = { status: 'not_attempted', steps: [`Not attempted. ${blocked}`], error: blocked };
+    else if (gone) apply = { status: 'not_needed', steps: ['No longer needed. The CRM already agrees after the earlier steps, so nothing was sent.'] };
     else if (decision === 'approve') {
       if (LOCAL_ACTIONS.has(item.action.type)) apply = { status: 'local', steps: ['Recorded locally. No CRM change is involved.'] };
       else if (!crm.allowWrites) apply = { status: 'not_sent', steps: ['Writes to the live CRM are switched off. Nothing was sent.'] };
@@ -121,7 +123,7 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
       }
     }
     const { records, ...log } = apply;
-    const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, ...shown } = item;
+    const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, after, metBy, ...shown } = item;
     store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: submission ? { ...log, submission } : log });
     if (records) store.patchSnapshot(operator.key, records);
     return log;
@@ -132,7 +134,8 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
 
   // Everything chosen for one facility, checked together and then carried out
   // one step at a time. A step that fails does not stop the ones that do not
-  // rely on it.
+  // rely on it. A step that relies on another is looked up again once that one is
+  // confirmed, and is carried out only if it is still what was approved.
   const submitReview = (input) => exclusive(async () => {
     const id = String(input?.id ?? '');
     if (!/^[\w-]{8,64}$/.test(id)) throw new UserError(400, 'A submission needs its own ID.');
@@ -143,8 +146,14 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     const done = [];
     for (const step of steps) {
       const submission = { id, at, facility, name, choice: step.choice, keep, left };
-      const log = await carryOut(step.item, step.decision, note, { submission, blocked: blockedBy(step, done) });
-      done.push({ item: step.item, status: log.status, billing: !!log.billing });
+      let turn = { item: step.item, blocked: blockedBy(step, done) };
+      if (step.item.after) {
+        const first = done.find((d) => d.item.key === step.item.after);
+        turn = turn.blocked ? { ...turn, item: unsent(step.item) }
+          : realise(step, first.account, stateReader()(keep ? { keep: new Map([[facility, keep]]) } : {}));
+      }
+      const log = await carryOut(turn.item, step.decision, note, { submission, blocked: turn.blocked, gone: turn.gone });
+      done.push({ item: step.item, status: log.status, billing: !!log.billing, account: log.account });
     }
     return { submission: { id, repeated: false } };
   });

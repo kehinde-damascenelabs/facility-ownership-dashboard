@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { createReviews } from '../src/reviews.js';
 import { createServer } from '../src/server.js';
+import { realise } from '../src/review/submit.js';
 import { world, fakeSite, seededSimulator, liveClient, testConfig, find } from './helpers/world.js';
 
 const WILLOW = 'bellhaven-willow-creek';
@@ -55,7 +56,7 @@ test('a preview shows what either answer would open up and saves nothing', async
   assert.deepEqual(seen.items.map((i) => i.kind), ['possible_match']);
   const { same, different } = seen.whatIf['A-WILLOW'];
   assert.deepEqual(same.map((i) => i.kind), ['name', 'phone', 'administrator']);
-  assert.deepEqual(different.map((i) => [i.kind, i.when]), [['create_account', 'next'], ['administrator', 'later'], ['not_listed', 'now']]);
+  assert.deepEqual(different.map((i) => [i.kind, i.when]), [['create_account', 'now'], ['administrator', 'with'], ['not_listed', 'now']]);
   const confirmed = await app.previewReview({ facility: WILLOW, answers: { 'A-WILLOW': 'same' } });
   assert.deepEqual(confirmed.items.map((i) => i.kind).sort(), ['administrator', 'name', 'phone', 'possible_match']);
   assert.equal(JSON.stringify(app.getState()), before);
@@ -139,19 +140,183 @@ test('a rerun reopens only the choice whose evidence changed', async (t) => {
   assert.deepEqual(statuses(app, WILLOW), { name: 'rejected', phone: 'open', administrator: 'rejected', possible_match: 'approved' });
 });
 
-test('"different facility" keeps its follow-up in the same row and leaves the new account for the next step', async (t) => {
+const CREATE = `create_account|${WILLOW}`;
+const NEW_ADMIN = `administrator|new:${WILLOW}`;
+const RULED_OUT = { answers: { 'A-WILLOW': 'different' }, choices: { [CREATE]: 'update', [NEW_ADMIN]: 'update', 'not_listed|A-WILLOW': 'update' } };
+const madeHere = (sim) => [...sim.accounts.values()].filter((a) => a.created_by_candidate);
+const peopleOn = (sim, id) => [...sim.contacts.values()].filter((c) => c.account_id === id).map((c) => [c.name, c.title]);
+// The stand-in ID used on screen must never reach the CRM or the saved history.
+const noStandIns = (app, sim) => {
+  assert.doesNotMatch(JSON.stringify(app.store.decisions('bellhaven')), /new:bellhaven/);
+  assert.doesNotMatch(JSON.stringify([...sim.accounts.values(), ...sim.contacts.values()]), /new:bellhaven/);
+};
+
+test('"different facility" creates the account and then adds its administrator, in one submission', async (t) => {
   const { app, sim } = await setup(t);
-  const CREATE = `create_account|${WILLOW}`;
-  await assert.rejects(submit(app, WILLOW, { answers: { 'A-WILLOW': 'different' }, choices: { [CREATE]: 'update' } }), { status: 400, message: /depends on another step/ });
-  assert.equal(app.getState().history.length, 0, 'the answer is not recorded either');
-
-  await submit(app, WILLOW, { answers: { 'A-WILLOW': 'different' }, choices: { 'not_listed|A-WILLOW': 'update' } });
+  await submit(app, WILLOW, RULED_OUT);
+  const [fresh, ...more] = madeHere(sim);
+  assert.equal(more.length, 0);
+  assert.deepEqual([fresh.name, fresh.parent_id, fresh.phone], ['Bellhaven Willow Creek', 'P-BELL', '(555) 010-0015']);
+  assert.deepEqual(peopleOn(sim, fresh.account_id), [['Wes New', 'Administrator']]);
   assert.equal(sim.accounts.get('A-WILLOW').status, 'Needs Review');
-  assert.deepEqual(statuses(app, WILLOW), { create_account: 'open', administrator: 'waiting', possible_match: 'rejected' });
-  assert.ok(app.getState().history.every((d) => d.reviewKey === WILLOW));
 
-  await submit(app, WILLOW, { choices: { [CREATE]: 'update' } });
-  assert.deepEqual(statuses(app, WILLOW), { administrator: 'open', possible_match: 'rejected' });
+  const state = app.getState();
+  assert.equal(new Set(state.history.map((d) => d.submission.id)).size, 1);
+  assert.deepEqual(state.history.map((d) => [d.key, d.applyStatus]).reverse(), [
+    [`possible_match|${WILLOW}|A-WILLOW`, 'none'], [CREATE, 'applied'], [`administrator|${fresh.account_id}`, 'applied'], ['not_listed|A-WILLOW', 'applied']]);
+  assert.ok(state.history.every((d) => d.reviewKey === WILLOW));
+  assert.deepEqual(statuses(app, WILLOW), { possible_match: 'rejected' });
+  noStandIns(app, sim);
+  assert.equal((await app.runCheckNow('schedule')).summary.newlyOpen, 0);
+});
+
+test('a dependent step cannot be chosen without the one it relies on, and is listed as left open when only that one is', async (t) => {
+  const { app, sim } = await setup(t);
+  await assert.rejects(submit(app, WILLOW, { answers: RULED_OUT.answers, choices: { [NEW_ADMIN]: 'update' } }), { status: 400, message: /relies on "Create account"/ });
+  await assert.rejects(submit(app, WILLOW, { answers: RULED_OUT.answers, choices: { [CREATE]: 'keep', [NEW_ADMIN]: 'update' }, note: 'n' }), { status: 400, message: /relies on/ });
+  assert.equal(app.getState().history.length, 0, 'the answer is not recorded either');
+  assert.equal(writes(sim).length, 0);
+
+  await submit(app, WILLOW, { answers: RULED_OUT.answers, choices: { [CREATE]: 'update' } });
+  assert.deepEqual(app.getState().history[0].submission.left.map((i) => [i.key, i.accountId]), [[`administrator|new|${WILLOW}`, null], ['not_listed|A-WILLOW', 'A-WILLOW']]);
+  assert.deepEqual(statuses(app, WILLOW), { administrator: 'open', possible_match: 'rejected', not_listed: 'open' });
+  noStandIns(app, sim);
+});
+
+for (const when of ['before', 'after']) {
+  test(`when the account is not confirmed its administrator is not attempted, and a retry makes one of each (failed ${when} it was saved)`, async (t) => {
+    const { app, sim } = await setup(t);
+    sim.failNext({ method: 'POST', path: '/api/v1/accounts', when });
+    await submit(app, WILLOW, RULED_OUT);
+    assert.deepEqual(outcomes(app), { [`possible_match|${WILLOW}|A-WILLOW`]: 'none', [CREATE]: 'failed', [`administrator|new|${WILLOW}`]: 'not_attempted', 'not_listed|A-WILLOW': 'applied' });
+    assert.match(app.getState().history.find((d) => d.kind === 'administrator').error, /relies on "Create account", and that change did not complete/);
+    assert.equal(sim.requests.some((r) => r.method === 'POST' && r.path.includes('/contacts')), false);
+    noStandIns(app, sim);
+
+    await submit(app, WILLOW, { choices: { [CREATE]: 'update', [NEW_ADMIN]: 'update' } });
+    assert.equal(madeHere(sim).length, 1, 'never a second account');
+    assert.deepEqual(peopleOn(sim, madeHere(sim)[0].account_id), [['Wes New', 'Administrator']]);
+    assert.deepEqual(statuses(app, WILLOW), { possible_match: 'rejected' });
+    assert.equal((await app.runCheckNow('schedule')).summary.newlyOpen, 0);
+  });
+}
+
+test('a failed administrator leaves the new account alone and is retried by itself', async (t) => {
+  const { app, sim } = await setup(t);
+  sim.failNext({ method: 'POST', path: '/api/v1/contacts', when: 'before' });
+  await submit(app, WILLOW, RULED_OUT);
+  const [fresh] = madeHere(sim);
+  assert.deepEqual(statuses(app, WILLOW), { administrator: 'apply_failed', possible_match: 'rejected' });
+  await submit(app, WILLOW, { choices: { [`administrator|${fresh.account_id}`]: 'update' } });
+  assert.equal(madeHere(sim).length, 1);
+  assert.deepEqual(peopleOn(sim, fresh.account_id), [['Wes New', 'Administrator']]);
+});
+
+test('declining the administrator of a new account is recorded on that account and stays declined', async (t) => {
+  const { app, sim } = await setup(t);
+  const choices = { [CREATE]: 'update', [NEW_ADMIN]: 'keep' };
+  await assert.rejects(submit(app, WILLOW, { answers: RULED_OUT.answers, choices }), { status: 400, message: /recommendation/ });
+  await submit(app, WILLOW, { answers: RULED_OUT.answers, choices, note: 'Leaves next week.' });
+  assert.deepEqual(peopleOn(sim, madeHere(sim)[0].account_id), []);
+  await app.runCheckNow('schedule');
+  assert.equal(statuses(app, WILLOW).administrator, 'rejected');
+});
+
+test('a declined step that was never reached does not count as decided later', async (t) => {
+  const { app, sim } = await setup(t);
+  sim.failNext({ method: 'PATCH', path: '/api/v1/accounts/A-OWO-2', when: 'before' });
+  await submit(app, 'bellhaven-of-owosso', { keep: 'A-OWO-1', choices: { 'duplicate|A-OWO-2': 'update', 'contact_move|C-OWO-2': 'keep' }, note: 'Ollie has left.' });
+  assert.equal(outcomes(app)['contact_move|C-OWO-2'], 'not_attempted');
+  await submit(app, 'bellhaven-of-owosso', { keep: 'A-OWO-1', choices: { 'duplicate|A-OWO-2': 'update' } });
+  assert.deepEqual(statuses(app, 'bellhaven-of-owosso'), { contact_move: 'open' });
+});
+
+test('marking a duplicate and moving its contact go together', async (t) => {
+  const { app, sim } = await setup(t);
+  const choices = { 'duplicate|A-OWO-2': 'update', 'contact_move|C-OWO-2': 'update' };
+  await submit(app, 'bellhaven-of-owosso', { keep: 'A-OWO-1', choices });
+  assert.equal(sim.accounts.get('A-OWO-2').duplicate_of_account, 'A-OWO-1');
+  assert.equal(sim.contacts.get('C-OWO-2').account_id, 'A-OWO-1');
+  assert.deepEqual([sim.contacts.get('C-OWO-2').phone, sim.contacts.get('C-OWO-2').email], ['(555) 040-0006', 'ollie@example.com']);
+  assert.deepEqual(app.getState().history.map((d) => d.kind), ['contact_move', 'duplicate']);
+  const after = await app.previewReview({ facility: 'bellhaven-of-owosso' });
+  assert.deepEqual([after.items, after.comparison.records.length], [[], 1], 'a settled facility can still be opened');
+  assert.deepEqual(mine(app, 'bellhaven-of-owosso'), []);
+});
+
+test('a contact on a duplicate stays where it is when the duplicate could not be marked', async (t) => {
+  const { app, sim } = await setup(t);
+  sim.failNext({ method: 'PATCH', path: '/api/v1/accounts/A-OWO-2', when: 'before' });
+  await submit(app, 'bellhaven-of-owosso', { keep: 'A-OWO-1', choices: { 'duplicate|A-OWO-2': 'update', 'contact_move|C-OWO-2': 'update' } });
+  assert.deepEqual(outcomes(app), { 'duplicate|A-OWO-2': 'failed', 'contact_move|C-OWO-2': 'not_attempted' });
+  assert.equal(sim.contacts.get('C-OWO-2').account_id, 'A-OWO-2');
+  assert.equal(writes(sim).length, 1);
+});
+
+test('an administrator who arrives by moving a contact is not added a second time', async (t) => {
+  const { app, sim } = await setup(t);
+  const picked = { answers: { 'A-PC-OLD': 'same' }, keep: 'A-PC-OLD', note: 'The older record holds the contract.' };
+  const seen = await app.previewReview({ facility: PC, ...picked });
+  assert.equal(seen.items.find((i) => i.key === 'administrator|A-PC-OLD').metBy, 'contact_move|C-PC');
+  await submit(app, PC, { ...picked, choices: { 'duplicate|A-PC': 'update', 'parent|A-PC-OLD': 'update', 'contact_move|C-PC': 'update', 'administrator|A-PC-OLD': 'update' } });
+  assert.deepEqual(peopleOn(sim, 'A-PC-OLD'), [['Pat Same', 'Administrator']]);
+  assert.deepEqual(peopleOn(sim, 'A-PC'), []);
+  assert.equal(outcomes(app)['administrator|A-PC-OLD'], 'applied');
+});
+
+test('an ownership change on an account kept for billing carries its administrator with it', async (t) => {
+  const { app, sim } = await setup(t);
+  const TIFFIN = 'bellhaven-of-tiffin';
+  await submit(app, TIFFIN, { choices: { 'parent|A-TIFFIN': 'update', [`administrator|new:${TIFFIN}`]: 'update' } });
+  const old = sim.accounts.get('A-TIFFIN');
+  assert.deepEqual([old.parent_id, old.status, old.outstanding_ar], ['P-CEDAR', 'Active', 9100]);
+  assert.deepEqual(peopleOn(sim, old.chow_current_account), [['Tia New', 'Administrator']]);
+  assert.deepEqual(peopleOn(sim, 'A-TIFFIN'), []);
+  assert.deepEqual(mine(app, TIFFIN), []);
+  noStandIns(app, sim);
+});
+
+test('when billing stops an ownership change, no account and no administrator are made', async (t) => {
+  const { app, sim } = await setup(t);
+  const TIFFIN = 'bellhaven-of-tiffin';
+  const input = await build(app, TIFFIN, { choices: { 'parent|A-TIFFIN': 'update', [`administrator|new:${TIFFIN}`]: 'update' } });
+  sim.accounts.get('A-TIFFIN').outstanding_ar = 0;
+  await app.submitReview(input);
+  assert.deepEqual(outcomes(app), { 'parent|A-TIFFIN': 'failed', [`administrator|new|${TIFFIN}`]: 'not_attempted' });
+  assert.equal(writes(sim).length, 0);
+});
+
+test('an account kept for billing is linked once the existing account has the right parent', async (t) => {
+  const TIFFIN = 'bellhaven-of-tiffin';
+  const { app, sim } = await setup(t, (data) => {
+    data.accounts.push({ ...data.accounts.find((a) => a.account_id === 'A-TIFFIN'), account_id: 'A-TIFFIN-2', lifetime_revenue: 0, outstanding_ar: 0 });
+  });
+  await submit(app, TIFFIN, { choices: { 'parent|A-TIFFIN-2': 'update', 'parent|A-TIFFIN': 'update' } });
+  assert.equal(sim.accounts.get('A-TIFFIN-2').parent_id, 'P-BELL');
+  assert.deepEqual([sim.accounts.get('A-TIFFIN').parent_id, sim.accounts.get('A-TIFFIN').chow_current_account], ['P-CEDAR', 'A-TIFFIN-2']);
+  assert.equal(madeHere(sim).length, 0);
+});
+
+test('an account and an administrator that someone added in the meantime are used, not repeated', async (t) => {
+  const { app, sim } = await setup(t);
+  const input = await build(app, WILLOW, RULED_OUT);
+  // Someone made the account, with an administrator, between the review and the click.
+  const spec = (await app.previewReview({ facility: WILLOW, answers: RULED_OUT.answers })).items.find((i) => i.key === CREATE).action.account;
+  const theirs = sim.route('POST', new URL('http://x/api/v1/accounts'), spec)[1];
+  sim.route('POST', new URL('http://x/api/v1/contacts'), { account_id: theirs.account_id, name: 'Wes New', title: 'Administrator' });
+  await app.submitReview(input);
+  assert.deepEqual([outcomes(app)[CREATE], outcomes(app)[`administrator|${theirs.account_id}`]], ['applied', 'applied']);
+  assert.equal(writes(sim).filter((r) => r.method === 'POST').length, 0);
+  assert.equal([...sim.accounts.values()].filter((a) => a.name === spec.name).length, 1, 'the one already there is used');
+  assert.deepEqual(peopleOn(sim, theirs.account_id), [['Wes New', 'Administrator']]);
+});
+
+test('a dependent step is carried out only while it is still what was approved', () => {
+  const asked = { key: 'administrator|new:x', listingId: 'x', stance: 'change', crmValue: '(none)', siteValue: 'Wes', action: { type: 'create_contact', accountId: 'new:x', contact: { name: 'Wes' } } };
+  const real = { ...asked, key: 'administrator|A-1', action: { ...asked.action, accountId: 'A-1' } };
+  assert.equal(realise({ item: asked }, 'A-1', { items: [real] }).item, real);
+  assert.deepEqual(realise({ item: asked }, 'A-1', { items: [] }), { item: real, gone: true });
+  assert.match(realise({ item: asked }, 'A-1', { items: [{ ...real, crmValue: 'Someone Else (Administrator)' }] }).blocked, /different now/);
 });
 
 test('a duplicate is marked only with an explicit choice of the record to keep', async (t) => {
@@ -207,7 +372,7 @@ test('when billing stops a parent change, nothing else is written to that accoun
 test('an account with billing history is offered only the keep-and-create change', async (t) => {
   const { app, sim } = await setup(t);
   const seen = await app.previewReview({ facility: 'bellhaven-of-tiffin', answers: {} });
-  assert.deepEqual(seen.items.map((i) => [i.action.type, i.when]), [['chow', 'now'], ['none', 'later']]);
+  assert.deepEqual(seen.items.map((i) => [i.action.type, i.when]), [['chow', 'now'], ['create_contact', 'with']]);
   await submit(app, 'bellhaven-of-tiffin', { choices: { 'parent|A-TIFFIN': 'update' } });
   const old = sim.accounts.get('A-TIFFIN');
   assert.equal(old.parent_id, 'P-CEDAR');
@@ -253,6 +418,19 @@ test('with writes switched off nothing is sent, then or later', async (t) => {
   await app.runCheckNow('schedule');
   assert.deepEqual(outcomes(app), { [`possible_match|${WILLOW}|A-WILLOW`]: 'local', 'name|A-WILLOW': 'none', 'phone|A-WILLOW': 'not_sent', 'administrator|A-WILLOW': 'not_sent' });
   assert.deepEqual(statuses(app, WILLOW), { name: 'rejected', phone: 'open', administrator: 'open', possible_match: 'approved' });
+  assert.ok(log.every((r) => r.method === 'GET'));
+});
+
+test('with writes switched off a dependent step is not attempted, and nothing is sent', async (t) => {
+  const data = world();
+  withWillow(data);
+  const log = [];
+  const app = await createApp(testConfig({ target: 'live' }), { crm: liveClient(seededSimulator(data), log), fetchText: fakeSite(data.listings).fetchText });
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await submit(app, WILLOW, RULED_OUT);
+  assert.deepEqual([outcomes(app)[CREATE], outcomes(app)[`administrator|new|${WILLOW}`]], ['not_sent', 'not_attempted']);
+  assert.match(app.getState().history.find((d) => d.kind === 'administrator').error, /nothing was sent/);
   assert.ok(log.every((r) => r.method === 'GET'));
 });
 

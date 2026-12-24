@@ -7,23 +7,25 @@
 // puts its steps in order. Each step is then saved as its own decision, exactly
 // as if it had been made alone, so it has its own result and its own history.
 import { UserError } from '../errors.js';
+import { newAccountId } from './imagine.js';
 
 export const ANSWERS = ['same', 'different', 'unresolved'];
 const DECISION_FOR = { same: 'approve', different: 'reject', unresolved: 'unresolved', update: 'approve', keep: 'reject' };
 
-// Work that starts a longer chain: the account has to exist before its
-// administrator can be added. While it only follows from an answer that has not
-// been submitted, it is shown and left for the next submission.
-const STARTS_A_CHAIN = new Set(['create_account', 'chow']);
-
 // The order the steps are carried out in. The parent comes first because it is
-// the change the billing rule can stop, and a duplicate last because it relies
-// on the record that is kept.
-const ORDER = ['possible_match', 'parent', 'create_account', 'status', 'name', 'address', 'phone', 'care', 'administrator', 'contact_move', 'duplicate', 'possible_successor', 'not_listed'];
+// the change the billing rule can stop. A duplicate comes after the corrections
+// to the record that is kept, because it relies on them. The administrator comes
+// after that, so a contact moved off a duplicate is found and not added again.
+// A step that relies on another one always comes right after it.
+const ORDER = ['possible_match', 'parent', 'create_account', 'status', 'name', 'address', 'phone', 'care', 'duplicate', 'contact_move', 'administrator', 'possible_successor', 'not_listed'];
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const undecided = (item) => ['open', 'apply_failed'].includes(item.status);
+const creates = (item) => ['create_account', 'chow'].includes(item.action.type);
 const pairOf = (item) => `${item.listingId}|${item.accountId}`;
+
+// administrator|new:<listing> waits under administrator|new|<listing>.
+const savedKey = (item) => item.key.replace(newAccountId(item.listingId), `new|${item.listingId}`);
 
 // state(pending) works out the review with unsaved answers applied, and now is
 // the review without any. Neither saves anything.
@@ -53,12 +55,32 @@ function resolve(state, now, facility, { answers = {}, keep = null }) {
 
   const pending = { identity, ...(keep !== null ? { keep: new Map([[facility, keep === 'both' ? null : keep]]) } : {}) };
   const then = identity.size || keep !== null ? state(pending) : now;
-  const before = new Set(mine.map((i) => i.key));
-  const items = then.items.filter((i) => i.reviewKey === facility).map((i) => ({
-    ...i,
-    // now: can be part of this submission. next: only after it. later: waits on another step.
-    when: i.status === 'waiting' ? 'later' : !before.has(i.key) && STARTS_A_CHAIN.has(i.action.type) ? 'next' : 'now',
-  }));
+  // now    can be chosen by itself
+  // with   can be chosen together with the step named in `after`, and is carried
+  //        out only once that step is confirmed in the CRM
+  // later  waits on something that is not part of this review
+  const present = then.items.filter((i) => i.reviewKey === facility);
+  const known = new Map(present.map((i) => [i.key, i]));
+  const reliedOn = new Set(present.filter((i) => i.status === 'waiting').map((i) => i.blockedBy));
+  const followers = new Map();
+  for (const first of present) {
+    if (first.status === 'waiting' || !(creates(first) || reliedOn.has(first.key))) continue;
+    for (const i of state({ ...pending, after: first }).items) {
+      const was = known.get(savedKey(i));
+      if (i.reviewKey !== facility || i.status === 'waiting' || followers.has(i.key) || (was && was.status !== 'waiting')) continue;
+      if (was && was.blockedBy !== first.key) continue;
+      followers.set(i.key, { ...i, when: 'with', after: first.key });
+    }
+  }
+  const replaced = new Set([...followers.values()].map(savedKey));
+  const items = present.filter((i) => !replaced.has(i.key)).map((i) => ({ ...i, when: i.status === 'waiting' ? 'later' : 'now' }));
+  for (const i of followers.values()) items.splice(items.findIndex((x) => x.key === i.after) + 1, 0, i);
+  // The administrator of the record to keep may be the contact that is moved to it.
+  for (const i of items) {
+    if (i.action.type !== 'create_contact') continue;
+    const move = items.find((m) => m.action.type === 'move_contact' && m.action.toAccountId === i.action.accountId && m.crmValue.startsWith(`${i.action.contact.name} (`));
+    if (move) i.metBy = move.key;
+  }
   return { matches, items, comparison: then.comparisons[facility] ?? null, keep: { options: options.length > 1 ? options : [], recommended } };
 }
 
@@ -66,6 +88,9 @@ export function preview(state, input) {
   if (!isObject(input) || typeof input.facility !== 'string') throw new UserError(400, 'A preview needs a facility.');
   const answers = input.answers ?? {};
   const now = state();
+  // Everything about the facility is settled: its evidence and history can still be read.
+  const settled = !Object.keys(answers).length && !now.items.some((i) => i.reviewKey === input.facility) && now.history.some((d) => d.reviewKey === input.facility);
+  if (settled) return { facility: input.facility, items: [], comparison: now.comparisons[input.facility] ?? null, keep: { options: [], recommended: null }, whatIf: {}, order: ORDER };
   const seen = resolve(state, now, input.facility, { answers, keep: input.keep ?? null });
 
   // What each match question would open up, whichever way it is answered.
@@ -79,7 +104,7 @@ export function preview(state, input) {
     whatIf[accountId] = { same: item.action.type === 'none' ? null : opened('same'), different: opened('different') };
   }
   const { items, comparison, keep } = seen;
-  return { facility: input.facility, items, comparison, keep, whatIf };
+  return { facility: input.facility, items, comparison, keep, whatIf, order: ORDER };
 }
 
 // Checks a submission against the review as it is now and returns its steps.
@@ -112,7 +137,10 @@ export function plan(state, input) {
     const item = byKey.get(key);
     if (!item || item.fingerprint !== fingerprint) throw changed();
     if (item.kind === 'possible_match') throw new UserError(400, 'A match question is answered with same, different or unresolved.');
-    if (item.when !== 'now') throw new UserError(400, `"${item.title}" depends on another step and is submitted after it.`);
+    if (item.when === 'later') throw new UserError(400, `"${item.title}" depends on another step and is submitted after it.`);
+    if (item.when === 'with' && !picked.some((p) => p.key === item.after && p.choice === 'update')) {
+      throw new UserError(400, `"${item.title}" relies on "${byKey.get(item.after).change.summary}". Choose that change as well, or leave both for later.`);
+    }
     if (!['update', 'keep', 'unresolved'].includes(choice)) throw new UserError(400, 'Unknown choice.');
     if (choice === 'update' && item.action.type === 'none') throw new UserError(400, `"${item.title}" has no change to make.`);
     if (choice === 'unresolved' && item.stance !== 'none') throw new UserError(400, `"${item.title}" is updated, kept, or left for later.`);
@@ -135,19 +163,51 @@ export function plan(state, input) {
   if (!note && steps.some((s) => s.choice === 'unresolved')) throw new UserError(400, 'Add a note that says why this is left unresolved.');
   if (!note && steps.some(overrides)) throw new UserError(400, 'Add a note that says why you are going against a recommendation.');
 
-  const ordered = steps
+  const place = (s) => ORDER.indexOf(s.item.kind);
+  const sorted = steps
     // Keeping a value the tool also recommends keeping is an approval of that recommendation.
     .map((s) => ({ ...s, decision: s.choice === 'keep' && s.item.stance === 'keep' ? 'approve' : DECISION_FOR[s.choice] }))
-    .sort((a, b) => ORDER.indexOf(a.item.kind) - ORDER.indexOf(b.item.kind) || a.item.key.localeCompare(b.item.key));
+    .sort((a, b) => place(a) - place(b) || a.item.key.localeCompare(b.item.key));
+  const ordered = sorted.filter((s) => !s.item.after).flatMap((s) => [s, ...sorted.filter((f) => f.item.after === s.item.key)]);
   const chosen = new Set(steps.map((s) => s.item.key));
-  const left = seen.items.filter((i) => undecided(i) && !chosen.has(i.key)).map((i) => ({ key: i.key, title: i.title, accountId: i.accountId, accountName: i.accountName }));
+  const sent = new Set(updates.map((s) => s.item.key));
+  const left = seen.items.filter((i) => undecided(i) && !chosen.has(i.key) && (!i.after || sent.has(i.after)))
+    .map(unsent).map((i) => ({ key: i.key, title: i.title, accountId: i.accountId, accountName: i.accountName }));
   return { facility, name: seen.items[0]?.reviewName ?? '', keep, note, steps: ordered, left };
+}
+
+// A follower was reviewed on an imagined copy. Once the step it relies on is in
+// the CRM, this finds the same question in the review as it really is now.
+// Returns { item } to carry out, { item, gone: true } when nothing is left to do,
+// or { item, blocked } when it is no longer what was approved.
+export function realise({ item }, account, now) {
+  const real = (value) => (account ? JSON.parse(JSON.stringify(value).replaceAll(newAccountId(item.listingId), account)) : value);
+  const expected = real(item);
+  const found = now.items.find((i) => i.key === expected.key);
+  if (!found) return { item: expected, gone: true };
+  const told = (i) => JSON.stringify([i.action, i.crmValue, i.siteValue, i.stance]);
+  if (told(found) !== told(expected)) return { item: expected, blocked: 'What it would change is different now that the step before it is done. Look at it again.' };
+  return { item: found };
+}
+
+// A follower whose account was never created is saved under the key it waits
+// under, so the stand-in ID is never written down.
+export function unsent(item) {
+  const id = newAccountId(item.listingId);
+  if (!JSON.stringify(item).includes(`${id}"`)) return item;
+  const clean = JSON.parse(JSON.stringify(item).replaceAll(`"${id}"`, 'null'));
+  return { ...clean, key: savedKey(item), accountName: null };
 }
 
 // Why a step must not be attempted after what has already happened, or null.
 // done holds the earlier steps of the submission with their results. Steps that
 // do not rely on a failed one carry on.
 export function blockedBy(step, done) {
+  const first = step.item.after && done.find((d) => d.item.key === step.item.after);
+  if (first && first.status !== 'applied') {
+    const why = { failed: 'that change did not complete', not_attempted: 'that was not attempted' }[first.status] ?? 'nothing was sent for that';
+    return `It relies on "${first.item.change.summary}"${first.item.accountName ? ` on ${first.item.accountName}` : ''}, and ${why}.`;
+  }
   if (step.decision !== 'approve' || step.item.action.type === 'none') return null;
   const failed = done.filter((d) => ['failed', 'not_attempted'].includes(d.status));
   const billing = failed.find((d) => d.billing && d.item.accountId === step.item.accountId);
