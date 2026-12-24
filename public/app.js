@@ -204,9 +204,9 @@ const agreementOfListing = (l) => {
   if (l.differences === null) return 'New account needed';
   return l.differences === 0 ? 'All fields agree' : `${plural(l.differences, 'field')} differ${l.differences === 1 ? 's' : ''}`;
 };
-// The records Compare will show beyond the first. Counted from the comparison
-// itself, confirmed or not, so it says nothing about which of them match.
-const additionalCount = (l) => Math.max((S.comparisons[l.id]?.records.length ?? 0) - 1, 0);
+// Every record Compare shows, less the confirmed account where there is one (a
+// linked listing has exactly one). With none confirmed, every candidate counts.
+const additionalCount = (l) => (S.comparisons[l.id]?.records.length ?? 0) - (l.link === 'linked' ? 1 : 0);
 const additionalRecords = (l) => (additionalCount(l) ? plural(additionalCount(l), 'additional record') : '—');
 const toneOfAgreement = (text) => (text === 'All fields agree' ? 'ok' : text === '—' ? 'muted' : 'warn');
 const reviewOf = (row, related) => (related ? REVIEW[row.review] : ['—', 'muted']);
@@ -243,7 +243,7 @@ function listingsTab() {
     { key: 'foundOn', label: 'Found on', filter: true, text: (l) => l.foundOn },
     { key: 'link', label: 'CRM link', filter: true, text: (l) => LISTING_LINK[l.link][0], html: (l) => badge(LISTING_LINK[l.link]) + (l.accountNames.length ? `<div class="sub">${h(l.accountNames.join('; '))}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfListing, html: (l) => badge([agreementOfListing(l), toneOfAgreement(agreementOfListing(l))]) },
-    { key: 'additional', label: 'Additional CRM records', filter: true, options: ['—', '1', '2', '3'], value: (l) => String(additionalCount(l) || '—'), text: additionalRecords, tip: 'Counts CRM records beyond the first in Compare. A dash means there are no additional records.' },
+    { key: 'additional', label: 'Additional CRM records', filter: true, options: ['—', '1', '2', '3'], value: (l) => String(additionalCount(l) || '—'), text: additionalRecords, tip: 'Counts the CRM records shown in Compare, leaving out the confirmed account. With no confirmed account, every record counts. A dash means zero.' },
     { key: 'review', label: 'Review', filter: true, text: (l) => REVIEW[l.review][0], html: (l) => badge(REVIEW[l.review]) },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];

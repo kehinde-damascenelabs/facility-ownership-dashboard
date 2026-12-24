@@ -34,6 +34,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: separate field agreement from the CRM record count (the commit after `fd7dc2f`) | Source Listings has its own **CRM records compared** column; Field agreement describes only the confirmed account. Display only |
 | feat: show only additional CRM records in Source Listings (the commit after `57cea52`) | The column is now **Additional CRM records**: it counts the records in Compare beyond the first and shows a dash for zero or one. Display only |
 | feat: filter Source Listings by additional CRM records (the commit after `f57717c`) | Checkboxes for the dash, 1, 2, 3 and any higher count in the data; any combination, alongside the other column filters. Display only |
+| fix: count every Compare record except the confirmed account (the commit after `3a1727d`) | With no confirmed account every candidate counts, so Kettering reads 3 (was 2). Table, filter and tooltip use the one rule; all 35 listings were checked against Compare in the simulator. Display only |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
