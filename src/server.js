@@ -46,10 +46,6 @@ export function createServer(app, reviews = createReviews(app)) {
         if (req.headers['x-requested-with'] !== 'dashboard') return send(403, { error: 'Request not accepted.' });
         const body = await readJson(req);
         if (url.pathname === '/api/run') return send(200, { result: await reviews.runCheckNow('manual', body?.review), state: reviews.getState() });
-        if (url.pathname === '/api/decide') {
-          const result = await reviews.decide(body);
-          return send(200, { ...result, state: reviews.getState() });
-        }
         // Works out what unsaved answers would lead to. Nothing is recorded.
         if (url.pathname === '/api/review/preview') return send(200, await reviews.previewReview(body));
         if (url.pathname === '/api/review/submit') {

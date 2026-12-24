@@ -649,8 +649,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ...(anchor ? [{ tone: 'info', text: `The listing is already linked to ${anchor.a.name}. If this is the same facility, it is a duplicate of that record.` }] : []),
         ],
         effect: r.contested
-          ? `No CRM change either way. Approve is not offered, because the record already stands for ${r.contested.name}. Reject records that it is not ${listing.name}; a new account is then proposed for this community. Mark it unresolved if the two listings may be one facility.`
-          : `No CRM change either way. Approve records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own decision' : 'its corrections are then proposed, each as its own decision'}. Reject records that it is a different facility and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
+          ? `No CRM change either way. "Same facility" is not offered, because the record already stands for ${r.contested.name}. "Different facility" records that it is not ${listing.name}; a new account is then proposed for this community. Leave it unresolved if the two listings may be one facility.`
+          : `No CRM change either way. "Same facility" records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own choice' : 'its corrections are then proposed, each as its own choice'}. "Different facility" records that it is another one and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
         action: r.contested ? { type: 'none' } : { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
         material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName, ...(r.contested ? ['contested', r.contested.id] : [])],
       });
@@ -692,7 +692,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         waitingOn: 'Waiting for the new account to be created.',
         // An account kept for billing gets its replacement through the ownership change.
         blockedBy: held.length ? `parent|${held[0].a.account_id}` : `create_account|${listing.id}`,
-        effect: `Once the new account exists, adding ${listing.administrator} as its Administrator contact becomes its own decision.`,
+        effect: `Once the new account exists, adding ${listing.administrator} as its Administrator contact becomes its own choice.`,
         caveat: UNVERIFIED_WRITE,
         action: { type: 'none' },
         material: ['administrator', 'new', listing.id, listing.administrator],

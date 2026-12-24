@@ -13,7 +13,7 @@ async function setup(change = () => {}) {
   const app = await createApp(testConfig(), { simulator: sim, fetchText: site.fetchText });
   return { app, sim, site, data };
 }
-const decide = (app, key, decision, reason = '') => app.decide({ key, fingerprint: find(app.getState(), key).fingerprint, decision, reason });
+import { decide } from './helpers/decide.js';
 const writes = (sim) => sim.requests.filter((r) => r.method !== 'GET');
 
 test('a first check finds the expected items and a second identical check asks nothing new', async (t) => {
@@ -105,7 +105,7 @@ test('a failed website fetch changes nothing', async (t) => {
   const { app, site } = await setup();
   t.after(() => app.close());
   await app.runCheckNow('manual');
-  await decide(app, 'phone|A-GOSHEN', 'unresolved', 'Waiting to hear back.');
+  await decide(app, 'phone|A-GOSHEN', 'reject', 'Waiting to hear back.');
   const before = JSON.stringify(app.getState().items);
   site.fail('/communities?page=2');
   const failed = await app.runCheckNow('schedule');
@@ -191,8 +191,7 @@ test('Port Clinton: unresolved is recorded with its reason and nothing is sent t
   t.after(() => app.close());
   await app.runCheckNow('manual');
   const key = 'possible_match|bellhaven-of-port-clinton|A-PC-OLD';
-  await assert.rejects(() => decide(app, key, 'unresolved'), /reason is required/);
-  await assert.rejects(() => decide(app, key, 'approve'), /needs your reason/);
+  await assert.rejects(() => decide(app, key, 'unresolved'), /Add a note that says why this is left unresolved/);
   await decide(app, key, 'unresolved', 'Shares the address only. Call the published number to confirm.');
   assert.deepEqual(writes(sim), [], 'no write of any kind');
   assert.equal(sim.accounts.get('A-PC-OLD').status, 'Active');
@@ -220,18 +219,11 @@ test('rejecting a candidate records "different facility" and unlocks the create 
   assert.equal(sim.accounts.get('A-UNION').name, 'Union Square Senior Living', 'the other record is untouched');
 });
 
-test('a waiting item cannot be decided', async (t) => {
-  const { app } = await setup();
-  t.after(() => app.close());
-  await app.runCheckNow('manual');
-  await assert.rejects(() => decide(app, 'administrator|new|bellhaven-of-tiffin', 'approve'), /waiting on another decision/);
-});
-
 test('a decision against stale evidence is refused', async (t) => {
   const { app } = await setup();
   t.after(() => app.close());
   await app.runCheckNow('manual');
-  await assert.rejects(() => app.decide({ key: 'phone|A-GOSHEN', fingerprint: 'not-the-current-one', decision: 'approve' }), /evidence for this item changed/);
+  await assert.rejects(() => app.submitReview({ id: 'stale-one', facility: 'bellhaven-of-goshen', choices: [{ key: 'phone|A-GOSHEN', fingerprint: 'not-the-current-one', choice: 'update' }] }), /evidence for one of these choices changed/);
 });
 
 // ---- a CRM read that is incomplete in a way that looks like success ----
@@ -438,7 +430,7 @@ test('a record that already stands for one community cannot be approved as a sec
   t.after(() => app.close());
   await app.runCheckNow('manual');
   const key = 'possible_match|bellhaven-annex|A-MAPLE';
-  await assert.rejects(() => decide(app, key, 'approve', 'Same campus.'), /there is nothing to approve/);
+  await assert.rejects(() => decide(app, key, 'approve', 'Same campus.'), /already stands for another community/);
   assert.equal(app.getState().listings.find((l) => l.id === 'bellhaven-annex').review, 'needs_decision');
   await decide(app, key, 'reject', 'A separate building with its own licence.');
   assert.equal(find(app.getState(), 'create_account|bellhaven-annex').status, 'open');

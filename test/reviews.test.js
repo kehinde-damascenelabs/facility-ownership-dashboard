@@ -9,6 +9,7 @@ import { createReviews } from '../src/reviews.js';
 import { createServer } from '../src/server.js';
 import { CrmSimulator } from '../src/crm/simulator.js';
 import { world, fakeSite, testConfig, find } from './helpers/world.js';
+import { decide } from './helpers/decide.js';
 
 const PHONE = 'phone|A-GOSHEN';
 const LOOKALIKE = 'possible_match|bellhaven-at-union-square|A-UNION';
@@ -43,10 +44,6 @@ async function launch({ config, fetchText, open }) {
   return { app, reviews, close };
 }
 
-const decide = (reviews, key, decision, reason = '') => {
-  const state = reviews.getState();
-  return reviews.decide({ key, fingerprint: find(state, key).fingerprint, decision, reason, review: state.review.id });
-};
 const statuses = (state) => state.items.map((i) => `${i.key} ${i.status}`).sort();
 const goshen = (state) => state.accounts.find((a) => a.account_id === 'A-GOSHEN').phone;
 // Everything a review holds. The check's own records are left out of nothing.
@@ -61,7 +58,7 @@ async function decidedReview(t) {
   await decide(first.reviews, PHONE, 'approve');
   await decide(first.reviews, LOOKALIKE, 'reject', 'Different street, phone and administrator.');
   await decide(first.reviews, CREATE, 'approve');
-  await decide(first.reviews, 'phone|A-LIMA', 'unresolved', 'Waiting to hear back.');
+  await decide(first.reviews, 'phone|A-LIMA', 'reject', 'Waiting to hear back.');
   return { files, ...first, pristine, originalPhone };
 }
 
@@ -122,14 +119,14 @@ test('a fresh launch after a rehearsal opens the saved review', async (t) => {
 test('a page drawn for one review cannot record in another', async (t) => {
   const { reviews } = await decidedReview(t);
   const item = find(reviews.getState(), 'phone|A-LIMA');
-  const input = { key: item.key, fingerprint: item.fingerprint, decision: 'reject', reason: 'From an old tab.' };
+  const input = { id: 'from-an-old-tab', facility: item.reviewKey, choices: [{ key: item.key, fingerprint: item.fingerprint, choice: 'keep' }], note: 'From an old tab.' };
   await reviews.reset();
   const rehearsalId = reviews.getState().review.id;
-  await assert.rejects(async () => reviews.decide({ ...input, review: 'saved' }), { status: 409 });
-  await assert.rejects(async () => reviews.decide(input), { status: 409 });
+  await assert.rejects(async () => reviews.submitReview({ ...input, review: 'saved' }), { status: 409 });
+  await assert.rejects(async () => reviews.submitReview(input), { status: 409 });
   assert.throws(() => reviews.runCheckNow('manual', 'saved'), { status: 409 });
   await reviews.returnToSaved();
-  await assert.rejects(async () => reviews.decide({ ...input, review: rehearsalId }), { status: 409 });
+  await assert.rejects(async () => reviews.submitReview({ ...input, review: rehearsalId }), { status: 409 });
   assert.equal(reviews.getState().history.length, 4);
 });
 
