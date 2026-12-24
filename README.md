@@ -105,7 +105,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 What checked the agent's work:
 
-- **Automated tests** (`npm test`, 146 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
+- **Automated tests** (`npm test`, 148 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
 - **The real data.** The agent drove the dashboard in a browser against the simulated CRM for the named cases, and every applied change was read back.
 - **A cross-check between the two runs.** The first run's audit counted 42 differences across 30 linked records. The second engine, written separately, arrives at the same numbers.
 - **Separate reviewer agents** that had not seen the reasoning: a code review, a configuration audit, and an independent re-derivation of the differences from the saved website pages and CRM data. The re-derivation found no wrong link and no wrong value. The code review found two ways a retry or a late change in billing could have produced a wrong write; both were fixed and tested, and the whole review was then recorded again on the fixed code. What each review raised is in the decision log.

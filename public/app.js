@@ -77,7 +77,7 @@ const ui = {
   tables: {},
   queue: { show: 'all', search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), facility: null, menu: null, open: new Set() },
   drafts: new Map(), errors: new Map(), busy: new Set(), confirmAll: null, justDone: [],
-  drawer: null, running: false,
+  drawer: null, running: false, runError: null,
 };
 
 async function api(path, body) {
@@ -101,6 +101,40 @@ function toast(message, tone = '') {
 
 // ---------- header ----------
 
+// What the latest finished check says, and whether it is a failure.
+function lastResult() {
+  const run = S.latestRun;
+  const good = S.lastGoodRun;
+  if (!run) {
+    return { html: S.simulator && !S.simulator.seeded
+      ? 'The simulated CRM is empty. Run <b>npm run sim:seed</b> once, then press Run Check.'
+      : 'No check has run yet. Press <b>Run Check</b>.' };
+  }
+  if (run.status === 'failed') {
+    return { failed: true, html: `<b>Check failed</b> ${h(when(run.finished_at))}: ${h(run.error)} Nothing was changed.${good ? ` Showing the check of ${h(when(good.finished_at))}.` : ''}` };
+  }
+  if (run.status === 'ok' && run.summary) {
+    const s = run.summary;
+    const site = s.site ?? {};
+    return { html: `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)}) · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting` };
+  }
+  return { html: 'A check is running…' };
+}
+
+// The status line beside the Run Check button. While a check runs, the last
+// result stays under the progress bar. The line is only redrawn when it changes,
+// so the bar does not start over each time something else on the page is drawn.
+let drawnStatus = null;
+function renderRunStatus() {
+  const last = lastResult();
+  const html = ui.running
+    ? `<span class="checking"><span class="progress" aria-hidden="true"><i></i></span>Checking the website and the CRM…</span>${S.latestRun ? `<div class="previous">${last.html}</div>` : ''}`
+    : ui.runError ? `<b>The check did not return a result.</b> ${h(ui.runError)}` : last.html;
+  const el = $('#runResult');
+  el.className = !ui.running && (ui.runError || last.failed) ? 'run-result failed' : 'run-result';
+  if (html !== drawnStatus) el.innerHTML = drawnStatus = html;
+}
+
 function renderHeader() {
   $('#operator').innerHTML = S.operators.map((o) => `<option value="${h(o.key)}"${o.key === S.operator.key ? ' selected' : ''}>${h(o.name)}</option>`).join('');
   const mode = $('#mode');
@@ -108,26 +142,7 @@ function renderHeader() {
   mode.title = S.mode.detail;
   mode.innerHTML = h(S.mode.label) + (S.simulator ? `${S.simulator.seededAt ? `<span class="seeded" title="When the local copy was taken from the real CRM. Changes made in the real CRM since then are not in it.">copied ${h(when(S.simulator.seededAt))}</span>` : ''}<a href="${h(S.simulator.browserUrl)}" target="_blank" rel="noopener">Open simulated CRM browser</a>` : '');
 
-  const el = $('#runResult');
-  const run = S.latestRun;
-  const good = S.lastGoodRun;
-  el.className = 'run-result';
-  if (ui.running) {
-    el.innerHTML = 'Checking the website and the CRM…';
-  } else if (!run) {
-    el.innerHTML = S.simulator && !S.simulator.seeded
-      ? 'The simulated CRM is empty. Run <b>npm run sim:seed</b> once, then press Run Check.'
-      : 'No check has run yet. Press <b>Run Check</b>.';
-  } else if (run.status === 'failed') {
-    el.className = 'run-result failed';
-    el.innerHTML = `<b>Check failed</b> ${h(when(run.finished_at))}: ${h(run.error)} Nothing was changed.${good ? ` Showing the check of ${h(when(good.finished_at))}.` : ''}`;
-  } else if (run.status === 'ok' && run.summary) {
-    const s = run.summary;
-    const site = s.site ?? {};
-    el.innerHTML = `<b>Last check OK</b> ${h(when(run.finished_at))} (${h(run.trigger)}) · ${s.listings} listings (${site.directoryRead} in the directory over ${plural(site.directoryPages, 'page')}${site.announcedOnly ? ` + ${site.announcedOnly} announced elsewhere` : ''}${site.statedTotal ? `; site states ${site.statedTotal}` : '; the home page states no total'}${site.unreadLabels?.length ? `; page fields not read: ${h(site.unreadLabels.join(', '))}` : ''}) · ${s.facilityAccounts} facility accounts · <b>${S.counts.open} need a decision</b>${s.firstRun ? '' : ` (${s.newlyOpen} new in this check)`}, ${S.counts.unresolved} unresolved, ${S.counts.waiting} waiting`;
-  } else {
-    el.innerHTML = 'A check is running…';
-  }
+  renderRunStatus();
   $('#runBtn').disabled = ui.running;
   $('#runBtn').textContent = ui.running ? 'Checking…' : 'Run Check';
 
@@ -613,7 +628,9 @@ function render() {
 }
 
 async function runCheck() {
+  if (ui.running) return;
   ui.running = true;
+  ui.runError = null;
   render();
   try {
     const out = await api('/api/run', {});
@@ -621,7 +638,9 @@ async function runCheck() {
     if (out.result.status === 'ok') toast(`Check finished: ${out.result.summary.open} need a decision, ${out.result.summary.newlyOpen} new in this check.`);
     else toast(`Check ${out.result.status}: ${out.result.error} Nothing was changed.`, 'bad');
   } catch (error) {
-    toast(error.message, 'bad');
+    // fetch itself fails with a TypeError when nothing answers.
+    ui.runError = error instanceof TypeError ? 'The dashboard server did not answer. Check that it is running, then press Run Check again.' : error.message;
+    toast(ui.runError, 'bad');
   }
   ui.running = false;
   render();
@@ -810,7 +829,13 @@ for (const tab of document.querySelectorAll('.tabs button')) tab.addEventListene
 // when the window is looked at again, unless a check or a decision is in flight.
 async function refresh() {
   if (ui.running || ui.busy.size) return;
-  try { S = await api('/api/state'); render(); } catch { /* the next action reports the problem */ }
+  try {
+    const fresh = await api('/api/state');
+    // A newer check than the one on screen answers the question a lost request left open.
+    if (fresh.latestRun?.id !== S.latestRun?.id) ui.runError = null;
+    S = fresh;
+    render();
+  } catch { /* the next action reports the problem */ }
 }
 window.addEventListener('focus', refresh);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
