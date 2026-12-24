@@ -179,6 +179,9 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .opt { display: flex; align-items: baseline; gap: 7px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
 .opt:hover { border-color: var(--line-strong); }
 .opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.opt.off { opacity: .55; cursor: not-allowed; }
+.opt.off:hover { border-color: var(--line); }
+.needs { margin-top: 4px; }
 .opt small { display: block; color: var(--muted); }
 .opts.stacked .opt { padding: 3px 8px; }
 .why-box { padding: 4px 14px 12px; }
