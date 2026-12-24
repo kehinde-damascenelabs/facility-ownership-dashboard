@@ -19,7 +19,7 @@ Three tabs, in this order:
 
 1. **CRM Accounts.** Every facility account. One column says whether the record is *linked to a website listing*. A separate column says whether *all fields agree*. A record can be the right facility and still be wrong.
 2. **Source Listings.** Every community read from the website, with where it was found and which account it is linked to.
-3. **Review Queue.** A compact table, one row per difference, with the facility, the finding, its status or decision and a short reason. Open a row, by mouse or keyboard, to see the CRM value beside the website value, why the tool thinks they are the same facility, exactly what approving would do, and three choices: **Approve**, **Reject**, or **Unresolved** with a reason.
+3. **Review Queue.** Compact tables. **All items**, **Applied to CRM** and **History** have one row for each CRM account, told apart by account ID, with that account's findings or past decisions inside; a finding with no account yet stays under its website listing. **Applied to CRM** shows each change with the values before and after and how it was read back. The other views have one row per difference, with the facility, the finding, its status or decision and a short reason. Open a finding, by mouse or keyboard, to see the CRM value beside the website value, why the tool thinks they are the same facility, exactly what approving would do, and three choices: **Approve**, **Reject**, or **Unresolved** with a reason.
 
 Tables can be searched and filtered from the column headers. Active filters show as chips, and one button clears them. A side-by-side comparison opens from any row. **Run Check** and the result of the latest check stay in the header.
 
@@ -105,7 +105,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 What checked the agent's work:
 
-- **Automated tests** (`npm test`, 148 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
+- **Automated tests** (`npm test`, 153 tests) cover the matching rules, the named cases, the write path and its retries, rerun behaviour, failure handling and the settings checks. The test data keeps the facility and operator names of the cases it reproduces; every address, phone number, person, record ID and amount in it is invented.
 - **The real data.** The agent drove the dashboard in a browser against the simulated CRM for the named cases, and every applied change was read back.
 - **A cross-check between the two runs.** The first run's audit counted 42 differences across 30 linked records. The second engine, written separately, arrives at the same numbers.
 - **Separate reviewer agents** that had not seen the reasoning: a code review, a configuration audit, and an independent re-derivation of the differences from the saved website pages and CRM data. The re-derivation found no wrong link and no wrong value. The code review found two ways a retry or a late change in billing could have produced a wrong write; both were fixed and tested, and the whole review was then recorded again on the fixed code. What each review raised is in the decision log.

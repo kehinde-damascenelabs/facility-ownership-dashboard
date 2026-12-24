@@ -118,6 +118,14 @@ table.queue col.c-toggle { width: 40px; }
 table.queue col.c-facility { width: 20%; }
 table.queue col.c-finding { width: 30%; }
 table.queue col.c-status { width: 22%; }
+table.queue col.c-account { width: 28%; }
+table.queue col.c-date { width: 16%; }
+table.queue col.c-change { width: 20%; }
+table.queue col.c-verify { width: 30%; }
+table.queue col.c-reason { width: 34%; }
+/* The table inside an account row: the findings or decisions of that account. */
+table.queue.inner { min-width: 0; }
+.tablewrap table.queue tr.detail > td > .tablewrap { border: 0; border-left: 1px solid var(--line); border-radius: 0; }
 .tablewrap table.queue td { min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .toggle { border: 1px solid transparent; border-radius: 4px; background: none; width: 24px; padding: 0; line-height: 20px; color: var(--muted); }

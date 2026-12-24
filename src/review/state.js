@@ -5,6 +5,7 @@
 // changes materially the item comes back as open and the old decision is shown
 // as history. That one rule is what makes daily reruns quiet but not blind.
 import { evaluate } from '../match/findings.js';
+import { describeChange } from './changes.js';
 
 const latestByKey = (decisions) => {
   const map = new Map();
@@ -59,7 +60,7 @@ export function statusFor(item, decision, target) {
 }
 
 export function buildState({ operator, snapshot, decisions, target }) {
-  if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map(historyRow).reverse() };
+  if (!snapshot) return { hasSnapshot: false, items: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
   // Decisions made against this CRM come first. One made against another CRM
   // is only shown as history on an item that has no decision here.
   const latest = latestByKey(decisions.filter((d) => !target || d.target === target));
@@ -98,6 +99,9 @@ export function buildState({ operator, snapshot, decisions, target }) {
     return 'reconciled';
   };
 
+  const names = new Map(snapshot.accounts.map((a) => [a.account_id, a.name.replace(/\s*\(Parent Account\)\s*$/, '')]));
+  const nameOf = (id) => names.get(id) ?? id;
+
   return {
     hasSnapshot: true,
     snapshotAt: snapshot.takenAt,
@@ -111,16 +115,21 @@ export function buildState({ operator, snapshot, decisions, target }) {
     // difference that disappeared because the approved change is now in the CRM.
     // "standing" is the latest decision on its item against this CRM. The Approved and
     // Rejected views are built from these, so an applied change stays visible there.
-    history: decisions.map((d) => ({ ...historyRow(d), current: latest.get(d.item_key) === d && currentKeys.has(d.item_key), standing: latest.get(d.item_key) === d && (!target || d.target === target) })).reverse(),
+    history: decisions.map((d) => ({ ...historyRow(d, target, nameOf), current: latest.get(d.item_key) === d && currentKeys.has(d.item_key), standing: latest.get(d.item_key) === d && (!target || d.target === target) })).reverse(),
   };
 }
 
-const historyRow = (d) => ({
+const historyRow = (d, target, nameOf) => ({
   ...brief(d), key: d.item_key, target: d.target, kind: d.item.kind, facilityName: d.item.facilityName, title: d.item.title,
   crmValue: d.item.crmValue, siteValue: d.item.siteValue, effect: d.item.effect, valueLabels: d.item.valueLabels,
   // As they stood when the decision was made, not as they are now.
   accountName: d.item.accountName ?? null, basis: d.item.basis ?? null, evidence: d.item.evidence ?? [],
   facilityKey: d.item.facilityKey, facilityPlace: d.item.facilityPlace, stance: d.item.stance, match: d.item.match ?? null,
+  // The account the decision belongs to. One that created an account belongs to
+  // the account it created.
+  accountId: d.item.accountId ?? d.apply_detail?.created?.find((c) => c.type === 'account')?.id ?? null,
+  here: !target || d.target === target,
+  ...describeChange(d.item, { created: d.apply_detail?.created, nameOf }),
 });
 
 const emptyCounts = () => ({ items: 0, open: 0, ready: 0, judgment: 0, keep: 0, waiting: 0, unresolved: 0, approved: 0, rejected: 0, failed: 0, facilities: 0, reconciled: 0 });

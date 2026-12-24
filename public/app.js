@@ -274,13 +274,19 @@ function listingsTab() {
 // The views of the queue, in the order they are shown, each with the one
 // sentence that says what it holds.
 const VIEWS = [
-  ['all', 'All items', 'Every finding, whether or not it has been decided.', 'There are no review items.'],
+  ['all', 'All items', 'Every finding, decided or not, with one row for each CRM account.', 'There are no review items.'],
   ['needs', 'Needs decision', 'Items you can decide now.', 'Nothing needs a decision.'],
   ['approved', 'Approved', 'Approved items, and what each approval did to the CRM.', 'Nothing has been approved yet.'],
+  ['applied', 'Applied to CRM', 'Changes that were applied to the CRM and read back, with one row for each account.', 'Nothing has been applied to the CRM yet.'],
   ['rejected', 'Rejected', 'Reviewed items where the proposal was turned down.', 'Nothing has been rejected.'],
   ['unresolved', 'Unresolved', 'Reviewed items that still need more evidence.', 'Nothing is unresolved.'],
-  ['history', 'History', 'See past decisions and why they were made.', 'No decisions have been recorded yet.'],
+  ['history', 'History', 'Past decisions and why they were made, with one row for each CRM account.', 'No decisions have been recorded yet.'],
 ];
+// The views that show one row per account, and what each counts inside the rows.
+const GROUPED = { all: 'finding', applied: 'applied decision', history: 'decision' };
+// The account an entry belongs to. A finding with no account yet stays under
+// its website listing. Accounts are told apart by ID, never by name.
+const groupIdOf = (e) => (e.accountId ? `acct:${e.accountId}` : `listing:${e.facilityKey}`);
 const STATUS_OF = { approve: 'approved', reject: 'rejected', unresolved: 'unresolved' };
 const DECISION = { approve: ['Approved', 'ok'], reject: ['Rejected', 'muted'], unresolved: ['Unresolved', 'info'] };
 // What a recorded decision came to for the CRM, and the longer sentence for it.
@@ -309,6 +315,8 @@ function queueViews() {
     all,
     needs: withStatus('open', 'apply_failed'),
     approved: [...withStatus('approved'), ...unsent.map(fromRecord)],
+    // Every change that was read back from this CRM, whatever has happened since.
+    applied: S.history.filter((d) => d.here && d.applyStatus === 'applied').map(fromRecord),
     rejected: withStatus('rejected'),
     unresolved: withStatus('unresolved'),
     history: S.history.map(fromRecord),
@@ -350,21 +358,130 @@ function shortReason(e) {
   return item.decision?.reason || item.reopened || (item.matchOpen ? item.match?.reason : '') || '';
 }
 
-// One compact row per item, with its details in a second row that is drawn only
+// One compact row each, with its details in a second row that is drawn only
 // while it is open. The button in the first cell is what the keyboard uses; the
-// rest of the row also answers to the mouse.
-function queueTable(statusHeading, rows) {
-  const body = rows.map(({ id, name, facility, finding, status, reason, detail }) => {
+// rest of the row also answers to the mouse. A column is [heading, class].
+function queueTable(columns, rows, kind = '') {
+  const body = rows.map(({ id, name, cells, detail }) => {
     const open = ui.queue.open.has(id);
     return `<tr class="clickable${open ? ' open' : ''}" data-act="queue-toggle" data-id="${h(id)}">
       <td><button class="toggle" id="row-${h(id)}" data-act="queue-toggle" data-id="${h(id)}" type="button" aria-expanded="${open}" aria-label="Details: ${h(name)}">${open ? '▾' : '▸'}</button></td>
-      <td>${facility}</td><td>${finding}</td><td>${status}</td><td><div class="clamp">${h(reason || '—')}</div></td>
-    </tr>${open ? `<tr class="detail"><td colspan="5">${detail()}</td></tr>` : ''}`;
+      ${cells.map((cell) => `<td>${cell}</td>`).join('')}
+    </tr>${open ? `<tr class="detail"><td colspan="${columns.length + 1}">${detail()}</td></tr>` : ''}`;
   }).join('');
-  return `<div class="tablewrap"><table class="queue">
-    <colgroup><col class="c-toggle"><col class="c-facility"><col class="c-finding"><col class="c-status"><col></colgroup>
-    <thead><tr><th aria-label="Details"></th><th>Facility</th><th>Finding</th><th>${h(statusHeading)}</th><th>Reason</th></tr></thead>
+  return `<div class="tablewrap"><table class="queue ${kind}">
+    <colgroup><col class="c-toggle">${columns.map(([, cls]) => `<col class="${cls}">`).join('')}</colgroup>
+    <thead><tr><th aria-label="Details"></th>${columns.map(([heading]) => `<th>${h(heading)}</th>`).join('')}</tr></thead>
     <tbody>${body}</tbody></table></div>`;
+}
+
+const detailOf = (e) => (e.item ? itemHtml(e.item) : historyHtml(e.record));
+const reasonCell = (e) => `<div class="clamp">${h(shortReason(e) || '—')}</div>`;
+const tally = (list, pick) => list.reduce((m, e) => m.set(pick(e), (m.get(pick(e)) ?? 0) + 1), new Map());
+const needsDecision = (e) => ['open', 'apply_failed'].includes(e.status);
+
+// What tells one account row from another with the same name: its address and ID.
+function accountCell(group) {
+  const [first] = group.entries;
+  if (!group.accountId) {
+    return { name: first.facilityName, html: `<b>${h(first.facilityName)}</b><div class="sub">${h(first.facilityPlace)}</div><div class="sub">Website listing with no CRM account</div>` };
+  }
+  const a = S.accounts.find((x) => x.account_id === group.accountId);
+  const name = a?.name ?? first.accountName ?? first.facilityName;
+  const place = a ? [a.billing_street, a.billing_city, a.billing_state].filter(Boolean).join(', ') : first.facilityPlace;
+  return { name, html: `<b>${h(name)}</b><div class="sub">${h(place)}</div><div class="sub">${h(group.accountId)}</div>` };
+}
+
+// Inside an account row the account is already named, so a finding says which
+// facility it is about only when that is a different name.
+const findingIn = (e, account) => `${h(e.title)}<div class="sub one-line">${e.facilityName !== account ? `for ${h(e.facilityName)} · ` : ''}${h(e.crmValue)} → ${h(e.siteValue)}</div>`;
+
+// The values an applied decision changed, one line a field.
+const valueLines = (changes, side) => changes.map((c) => `<div><span class="sub">${h(c.field)}</span><br>${h(c[side] ?? 'Not recorded')}</div>`).join('');
+
+// How an applied change was checked, in the words recorded at the time.
+function verification(d) {
+  const lines = d.steps.filter((step) => /^(Read back|Found)|already/.test(step));
+  const item = S.items.find((i) => i.key === d.key);
+  return `${badge(['Verified', 'ok'])}${(lines.length ? lines : d.steps).map((line) => `<div class="sub">${h(line)}</div>`).join('')}${d.standing && item?.status === 'open' ? '<div class="sub"><b>A later check shows this item as open again.</b></div>' : ''}`;
+}
+
+// The views that group by account. Filters have already been applied, so a row
+// holds, and counts, only the entries that match.
+function groupedTable(view, shown) {
+  const groups = new Map();
+  for (const e of shown) {
+    const id = groupIdOf(e);
+    if (!groups.has(id)) groups.set(id, { id, accountId: e.accountId ?? null, entries: [] });
+    groups.get(id).entries.push(e);
+  }
+  let list = [...groups.values()];
+  // Accounts that still need a decision come first in All items.
+  if (view === 'all') list = [...list.filter((g) => g.entries.some(needsDecision)), ...list.filter((g) => !g.entries.some(needsDecision))];
+
+  const columns = {
+    all: [['Account', 'c-account'], ['Findings', ''], ['Needs decision', 'c-status']],
+    applied: [['Account', 'c-account'], ['Decision', ''], ['Verification', 'c-status'], ['Last applied', 'c-date']],
+    history: [['Account', 'c-account'], ['Decisions', ''], ['Latest decision', 'c-status']],
+  }[view];
+
+  const rows = list.map((group) => {
+    const account = accountCell(group);
+    const { entries } = group;
+    // Past decisions are read oldest first. They arrive newest first.
+    const inTime = view === 'all' ? entries : [...entries].reverse();
+    const latest = entries[0];
+    let cells;
+    if (view === 'all') {
+      const waiting = entries.filter(needsDecision).length;
+      const states = [...tally(entries.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
+      cells = [
+        account.html,
+        `${plural(entries.length, 'finding')}<div class="sub clamp">${h(entries.map((e) => e.title).join(' · '))}</div>`,
+        `${badge(waiting ? [`${waiting} ${waiting === 1 ? 'needs' : 'need'} a decision`, 'warn'] : ['None to decide', 'muted'])}<div class="sub">${h(states)}</div>`,
+      ];
+    } else if (view === 'applied') {
+      cells = [
+        account.html,
+        `${h(inTime[0].record.summary)}${entries.length > 1 ? ` + ${entries.length - 1} more` : ''}<div class="sub">${plural(entries.length, 'applied decision')}</div>`,
+        `${badge(['Verified', 'ok'])}<div class="sub">${entries.length} of ${entries.length} read back</div>`,
+        h(when(latest.decidedAt)),
+      ];
+    } else {
+      const counts = [...tally(entries, (e) => DECISION[e.record.decision][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
+      cells = [
+        account.html,
+        `${plural(entries.length, 'decision')}<div class="sub">${h(counts)}</div>`,
+        `${h(when(latest.record.decidedAt))}<div class="sub">${h(latest.title)}</div>`,
+      ];
+    }
+
+    const detail = () => {
+      if (view === 'all') {
+        return queueTable([['Finding', ''], ['Status or decision', 'c-status'], ['Reason', 'c-reason']],
+          inTime.map((e) => ({ id: e.id, name: `${e.facilityName}, ${e.title}`, cells: [findingIn(e, account.name), statusCell(e), reasonCell(e)], detail: () => detailOf(e) })), 'inner');
+      }
+      if (view === 'applied') {
+        return queueTable([['Change', 'c-change'], ['Before', ''], ['After', ''], ['Verification result', 'c-verify']],
+          inTime.map((e) => ({ id: e.id, name: `${e.facilityName}, ${e.title}`, cells: [
+            `${h(e.record.summary)}<div class="sub">${h(e.title)}</div><div class="sub">${h(when(e.decidedAt))}</div>`,
+            valueLines(e.record.changes, 'before'), valueLines(e.record.changes, 'after'), verification(e.record),
+          ], detail: () => detailOf(e) })), 'inner');
+      }
+      return queueTable([['When', 'c-date'], ['Finding', ''], ['Outcome', 'c-status'], ['Reason', 'c-reason']],
+        inTime.map((e) => ({ id: e.id, name: `${e.facilityName}, ${e.title}`, cells: [
+          h(when(e.record.decidedAt)), findingIn(e, account.name),
+          `${badge(DECISION[e.record.decision])} ${outcomeText(e.outcome)}`, h(e.record.reason || 'No note was written.'),
+        ], detail: () => detailOf(e) })), 'inner');
+    };
+    return { id: group.id, name: account.name, cells, detail };
+  });
+
+  const unlisted = list.filter((g) => !g.accountId).length;
+  return {
+    count: `Rows: ${plural(list.length - unlisted, 'account')}${unlisted ? ` and ${plural(unlisted, 'listing')} with no account` : ''} · Inside them: ${plural(shown.length, GROUPED[view])}`,
+    html: queueTable(columns, rows, 'grouped'),
+  };
 }
 
 // What the facility as a whole offers: its state, the comparison and the bulk approval.
@@ -486,8 +603,7 @@ function queueTab() {
     && (!ui.queue.stances.size || ui.queue.stances.has(e.stance))
     && (!ui.queue.outcomes.size || ui.queue.outcomes.has(e.outcome))
     && (!ui.queue.facility || e.facilityKey === ui.queue.facility)
-    && (!needle || `${e.facilityName} ${e.facilityPlace} ${e.title} ${KIND[typeOf(e)]} ${e.crmValue} ${e.siteValue} ${e.accountName ?? ''} ${e.outcome}`.toLowerCase().includes(needle)));
-  const tally = (list, pick) => list.reduce((m, e) => m.set(pick(e), (m.get(pick(e)) ?? 0) + 1), new Map());
+    && (!needle || `${e.accountId ?? ''} ${e.facilityName} ${e.facilityPlace} ${e.title} ${KIND[typeOf(e)]} ${e.crmValue} ${e.siteValue} ${e.accountName ?? ''} ${e.outcome}`.toLowerCase().includes(needle)));
   const kinds = [...tally(base, typeOf)].map(([k, n]) => [k, KIND[k], n]).sort((a, b) => a[1].localeCompare(b[1]));
   const stances = [...tally(base, (e) => e.stance)].map(([k, n]) => [k, STANCE[k][0], n]);
   // "No CRM change" is always offered, so it can be picked in any view.
@@ -500,35 +616,41 @@ function queueTab() {
   for (const k of ui.queue.stances) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="stances" data-value="${h(k)}" type="button">Tool's position: ${h(STANCE[k][0])} <span>×</span></button>`);
   for (const k of ui.queue.outcomes) chips.push(`<button class="chip" data-act="queue-drop" data-menu-name="outcomes" data-value="${h(k)}" type="button">Outcome: ${h(k)} <span>×</span></button>`);
 
-  // Items of one facility stay next to each other. History stays newest first.
-  const groups = new Map();
-  for (const e of shown) {
-    if (!groups.has(e.facilityKey)) groups.set(e.facilityKey, []);
-    groups.get(e.facilityKey).push(e);
+  let table;
+  let counted;
+  if (GROUPED[view]) {
+    const grouped = groupedTable(view, shown);
+    counted = grouped.count;
+    table = grouped.html;
+  } else {
+    // Items of one facility stay next to each other.
+    const facilities = new Map();
+    for (const e of shown) {
+      if (!facilities.has(e.facilityKey)) facilities.set(e.facilityKey, []);
+      facilities.get(e.facilityKey).push(e);
+    }
+    counted = `${plural(shown.length, 'item')} in ${facilities.size} ${facilities.size === 1 ? 'facility' : 'facilities'}`;
+    table = queueTable([['Facility', 'c-facility'], ['Finding', 'c-finding'], ['Status or decision', 'c-status'], ['Reason', '']], [...facilities.values()].flat().map((e) => ({
+      id: e.id, name: `${e.facilityName}, ${e.title}`,
+      cells: [`<b>${h(e.facilityName)}</b><div class="sub">${h(e.facilityPlace)}</div>`, findingCell(e), statusCell(e), reasonCell(e)], detail: () => detailOf(e),
+    })));
   }
-  const ordered = view === 'history' ? shown : [...groups.values()].flat();
-  const rows = ordered.map((e) => ({
-    id: e.id, name: `${e.facilityName}, ${e.title}`,
-    facility: `<b>${h(e.facilityName)}</b><div class="sub">${h(e.facilityPlace)}</div>`, finding: findingCell(e),
-    status: statusCell(e), reason: shortReason(e), detail: () => (e.item ? itemHtml(e.item) : historyHtml(e.record)),
-  }));
   // What was just applied is confirmed above the table. Only the latest few, so
   // the table stays near the top.
   let done = view === 'history' ? '' : ui.justDone.slice(0, 3).map((d) => `<div class="done-line">✓ ${h(d.facilityName)}, ${h(d.title)}: ${h(d.message)}${d.link ? ` <a href="${h(d.link)}" target="_blank" rel="noopener">See it in the simulated CRM</a>` : ''}</div>`).join('');
   if (done && ui.justDone.length > 3) done += `<p class="sub">${plural(ui.justDone.length - 3, 'earlier change')} applied since this page opened. History lists them.</p>`;
 
-  const noun = view === 'history' ? 'decision' : 'item';
   return `${pillsHtml}<p class="lede">${h(sentence)}</p>
     <div class="toolbar">
       <input class="search" id="search-queue" data-act="queue-search" type="search" placeholder="Search facilities and items" value="${h(ui.queue.search)}" aria-label="Search the review queue">
       ${queueFilterMenu('kinds', 'Type', kinds, ui.queue.kinds)}
       ${queueFilterMenu('stances', "Tool's position", stances, ui.queue.stances)}
       ${queueFilterMenu('outcomes', 'Outcome', outcomes, ui.queue.outcomes)}
-      <span class="shown">${plural(shown.length, noun)} in ${groups.size} ${groups.size === 1 ? 'facility' : 'facilities'}</span>
+      <span class="shown">${h(counted)}</span>
       <div class="chips">${chips.join('')}${chips.length ? '<button class="btn small" data-act="queue-clear-all" type="button">Clear all filters</button>' : ''}</div>
     </div>
     ${done}
-    ${rows.length ? queueTable(view === 'history' ? 'Decision' : 'Status or decision', rows) : `<div class="empty">${base.length ? 'Nothing matches these filters.' : h(empty)}</div>`}`;
+    ${shown.length ? table : `<div class="empty">${base.length ? 'Nothing matches these filters.' : h(empty)}</div>`}`;
 }
 
 // ---------- side-by-side comparison ----------
@@ -660,6 +782,8 @@ async function decide(key, decision) {
     ui.drafts.delete(key);
     ui.drafts.delete(`edit:${key}`);
     ok = out.apply.status !== 'failed';
+    const moved = queueViews().all.find((e) => (e.item?.key ?? e.key) === key);
+    if (moved && ui.queue.open.has(groupIdOf(item))) ui.queue.open.add(groupIdOf(moved));
     if (out.apply.status === 'applied') {
       ui.justDone.unshift({ facilityName: item.facilityName, title: item.title, message: out.apply.steps.at(-1), link: S.simulator && item.accountId ? `${S.simulator.browserUrl}account/${encodeURIComponent(item.accountId)}` : null });
       toast(`Applied: ${item.facilityName}, ${item.title[0].toLowerCase()}${item.title.slice(1)}. ${out.apply.steps.at(-1)}`);
@@ -722,10 +846,13 @@ document.addEventListener('click', (event) => {
     else if (act === 'clear-all') { st.search = ''; st.filters = {}; }
     else if (act === 'open-compare') ui.drawer = { kind: el.dataset.kind, id: el.dataset.id };
     else if (act === 'close-drawer') ui.drawer = null;
-    else if (act === 'goto-queue') { ui.drawer = null; ui.tab = 'queue'; ui.queue = { ...ui.queue, show: 'all', facility: el.dataset.facility, search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), open: new Set() }; }
+    else if (act === 'goto-queue') { ui.drawer = null; ui.tab = 'queue'; ui.queue = { ...ui.queue, show: 'all', facility: el.dataset.facility, search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), open: new Set() };
+      ui.queue.open = new Set(queueViews().all.filter((e) => e.facilityKey === el.dataset.facility).map(groupIdOf));
+    }
     else if (act === 'queue-show') { ui.queue.show = el.dataset.show; ui.queue.open = new Set(); }
     else if (act === 'show-item') {
-      ui.queue = { ...ui.queue, show: 'all', facility: null, search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), open: new Set([el.dataset.id]) };
+      const target = S.items.find((i) => i.key === el.dataset.id);
+      ui.queue = { ...ui.queue, show: 'all', facility: null, search: '', kinds: new Set(), stances: new Set(), outcomes: new Set(), open: new Set([el.dataset.id, ...(target ? [groupIdOf(target)] : [])]) };
       render();
       document.getElementById(`row-${el.dataset.id}`)?.focus();
       return;

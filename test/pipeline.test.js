@@ -69,6 +69,26 @@ test('only the latest decision on an item is the standing one', async (t) => {
   assert.equal(rows[0].facilityKey, 'bellhaven-of-goshen', 'an applied approval can still be filed under its facility');
 });
 
+test('every past decision names the account it belongs to, so the queue can group by account', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await decide(app, 'phone|A-GOSHEN', 'approve');
+  // The new account is offered only once the look-alike record has been ruled out.
+  await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'reject', 'Different street, phone and administrator.');
+  await decide(app, 'create_account|bellhaven-at-union-square', 'approve');
+  const [created, ruledOut, phone] = app.getState().history;
+  assert.equal(ruledOut.accountId, 'A-UNION');
+  assert.equal(phone.accountId, 'A-GOSHEN');
+  assert.equal(phone.summary, 'Update phone');
+  assert.deepEqual(phone.changes.map((c) => c.field), ['Phone']);
+  assert.ok(phone.changes[0].before && phone.changes[0].after !== phone.changes[0].before);
+  assert.ok(sim.accounts.has(created.accountId), 'a create belongs to the account it made');
+  assert.equal(created.summary, 'Create account');
+  assert.match(created.changes[0].after, new RegExp(created.accountId));
+  assert.equal(created.here, true);
+});
+
 test('a change to one field does not reopen a decision about another', async (t) => {
   const { app, data } = await setup();
   t.after(() => app.close());

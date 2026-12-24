@@ -38,6 +38,7 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: compact, expandable rows in every Review Queue view (the commit after `a1bdee2`) | One row per item or past decision; evidence, decision, notes and actions open underneath. History rows now carry the evidence the decision was made on. Matching and saved decisions are unchanged |
 | feat: reorganize the Review Queue views and show each decision's outcome (the commit after `b30db6c`) | All items (default), Needs decision, Approved, Rejected, Unresolved, History. Applied approvals stay visible in Approved and All items; an Outcome filter includes No CRM change; a waiting item names the step that comes first. Matching and saved decisions are unchanged |
 | feat: show a progress bar while a check runs (after the Review Queue views commit) | A pulsing bar beside the status from the click until the check finishes or fails, with the last result still shown; still under reduced motion. Display only |
+| feat: group review decisions by CRM account (after the progress bar commit) | All items, History and a new Applied to CRM view have one expandable row per account ID; findings with no account stay under their listing. Applied to CRM shows each change before and after with its read-back. Filters apply to items before grouping. Display only: matching and saved decisions are unchanged |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
@@ -77,7 +78,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 148 tests, 148 pass, 0 fail |
+| Automated tests (`npm test`) | 153 tests, 153 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |
