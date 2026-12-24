@@ -969,6 +969,8 @@ function facilityTable(view, shown) {
     const own = entries.filter((e) => !e.audit);
     const priority = ['high', 'medium', 'low'].find((p) => verify.some((e) => e.audit.priority === p));
     const account = facility.startsWith('account:') ? S.accounts.find((a) => a.account_id === facility.slice(8)) : null;
+    // One line for each different finding, with the reason for its priority where it has one.
+    const summaries = [...new Set(verify.map((e) => [e.title, e.audit.reason].filter(Boolean).join(' · ')))];
     const titles = (list) => h([...new Set(list.map((e) => e.title))].join(' · '));
     const others = [...tally(own.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
     const records = own.length ? S.comparisons[facility]?.records.map((r) => r.account) ?? [] : [];
@@ -980,7 +982,7 @@ function facilityTable(view, shown) {
         `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div><div class="sub">${!account ? `Listing ${h(facility)}` : scope().source && related(account) ? 'CRM account, not on the website' : `CRM account · ${h(parentOf(account) || 'No parent company')}`}</div>`,
         ids.map((id) => `<div>${accountTag(id)}</div>`).join('') || '<span class="sub">No CRM account</span>',
         `${own.length ? `<div>${badge(open.length ? [plural(open.length, 'open choice'), 'warn'] : ['None to decide', 'muted'])}</div>` : ''}${verify.length ? `<div>${badge([`${verify.length} to verify`, 'info'])} ${badge(PRIORITY[priority])}</div>` : ''}<div class="sub">${h(others)}</div>`,
-        `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}<div class="clamp">${titles(open.length ? open : own)}</div></div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}<div class="clamp">${titles(verify)}</div></div>` : ''}`,
+        `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}<div class="clamp">${titles(open.length ? open : own)}</div></div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}${summaries.map((s) => `<div>${h(s)}</div>`).join('')}</div>` : ''}`,
       ],
       // Opened from Needs verification, what there is to verify comes first.
       detail: () => `${view === 'verify' ? auditHtml(facility) : ''}${hasReview(facility) ? reviewHtml(facility) : `<div class="facility-bar"><span class="spacer"></span><button class="btn small" data-act="open-compare" data-kind="accounts" data-id="${h(entries[0].accountId)}" type="button">View CRM record</button></div>`}${view === 'verify' ? '' : auditHtml(facility)}`,

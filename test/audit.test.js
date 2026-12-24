@@ -43,13 +43,22 @@ test('an active account with no contact is a gap, more pressing when there is mo
   const { state } = await check(t, (d) => {
     d.accounts.push(
       extra('A-EARNS', 'Quarry Hill', { lifetime_revenue: 500 }),
-      extra('A-OWES', 'Quarry Brook', { outstanding_ar: 300 }),
-      extra('A-LEFT', 'Quarry Lake'),
+      extra('A-OWES', 'Quarry Brook', { lifetime_revenue: 0, outstanding_ar: 300 }),
+      extra('A-BOTH', 'Quarry Park', { lifetime_revenue: 500, outstanding_ar: 300 }),
+      extra('A-LEFT', 'Quarry Lake', { lifetime_revenue: 0, outstanding_ar: 0 }),
+      extra('A-CREDIT', 'Quarry View', { lifetime_revenue: '', outstanding_ar: -20 }),
       extra('A-SHUT', 'Quarry Glen', { status: 'Inactive' }),
     );
     d.contacts.push(person('C-LEFT', 'A-LEFT', 'Gone Now', 'Administrator', { is_active: false }));
   });
-  assert.deepEqual(['A-EARNS', 'A-OWES', 'A-LEFT'].map((id) => of(state, 'missing_contact', id).priority), ['medium', 'medium', 'low']);
+  const nothing = 'No positive lifetime revenue or outstanding balance recorded';
+  assert.deepEqual(['A-EARNS', 'A-OWES', 'A-BOTH', 'A-LEFT', 'A-CREDIT'].map((id) => { const f = of(state, 'missing_contact', id); return [f.title, f.priority, f.reason]; }), [
+    ['Active account with no contact', 'medium', 'Has lifetime revenue'],
+    ['Active account with no contact', 'medium', 'Has an outstanding balance'],
+    ['Active account with no contact', 'medium', 'Has lifetime revenue and an outstanding balance'],
+    ['Active account with no contact', 'low', nothing],
+    ['Active account with no contact', 'low', nothing],
+  ]);
   assert.equal(of(state, 'missing_contact', 'A-EARNS').signal, 'gap');
   assert.match(of(state, 'missing_contact', 'A-LEFT').evidence[0].text, /None of its 1 contact is active/);
   assert.equal(of(state, 'missing_contact', 'A-SHUT'), undefined, 'an inactive account needs no contact');
