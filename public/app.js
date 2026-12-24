@@ -373,7 +373,7 @@ function drawerHtml() {
     return `<h3>Review items (${list.length})</h3><ul class="why">${list.map((i) => `<li class="info"><b>${h(i.title)}</b> ${badge(STATUS[i.status])} <span class="sub">${h(i.crmValue)} → ${h(i.siteValue)}</span></li>`).join('')}</ul>
       <p><button class="btn" data-act="goto-queue" data-facility="${h(facilityKey)}" type="button">Open these in the Review Queue</button></p>`;
   };
-  const legend = '<div class="legend"><span><i style="background:#f2faf6"></i>Agrees</span><span><i style="background:#fdf0ee"></i>Differs</span><span><i style="background:#fef8e6"></i>Partly agrees, uncertain, or kept on purpose</span></div>';
+  const legend = '<div class="legend"><span><i style="background:var(--agree-bg)"></i>Agrees</span><span><i style="background:var(--differ-bg)"></i>Differs</span><span><i style="background:var(--partial-bg)"></i>Partly agrees, uncertain, or kept on purpose</span></div>';
 
   if (listingId && S.comparisons[listingId]) {
     const { listing, records } = S.comparisons[listingId];
