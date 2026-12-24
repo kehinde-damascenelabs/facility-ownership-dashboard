@@ -43,11 +43,35 @@ Written 23 December 2026. This is the state of the independent implementation an
 | feat: add Reset review and Return to saved review (after the Approved grouping commit) | Simulator only. A rehearsal is a second copy of the simulated CRM and an empty decision database in `data/simulator/rehearsals/`; the saved review is only read. The dashboard starts on the saved review. A page drawn for one review cannot record in another |
 | fix: show the Approved badge beside each CRM outcome in the grouped view | The green Approved badge and the outcome, on account rows and on each approval. A row with both outcomes shows one line each |
 | fix: remove the CRM browser link and copy time from the header | The mode label stays |
+| `dc44e3d` feat: submit one review per facility, with a result for each choice | Read-only preview of what a match answer opens up, one submission checked as a whole, a result for each choice. The database structure is unchanged |
+| `53caeae` feat: review a facility in one row and list submissions in History | All items, Needs decision and Unresolved count facilities. History has one entry per submission |
 | docs: rewrite the README for the evaluator, with two simulator screenshots | First-person rewrite, checked against the Humanizer skill's patterns |
 
 The tests pass on an exported copy of each of these commits, not only on the last.
 
 **The history was rebuilt once before anything was pushed.** The first test data had copied a few real values from the CRM and the website: seven street addresses, one person's name and six billing amounts. It also reused real street names with the house number changed. I replaced all of them with invented values in every commit, dropped the commit whose only job had been to replace some of them later, and checked the result three ways: the tests give the same pass list on each rebuilt commit as on the original, the files outside `test/` are byte-for-byte the same, and a search of the rebuilt history for the 701 real values finds only the three code numbers named under "Search result" below. The old commits were never pushed. They still exist in this computer's local git storage until git clears them out on its own schedule.
+
+## One review and one submission per facility, 24 December 2026
+
+**Passed, all in isolated simulator copies**
+
+- Full dataset: a submission for each of the 32 facilities, three times over, with every match answered "same", then "different", then "unresolved". No submission changed another facility's row, a rerun opened nothing new, and every account with revenue and an unpaid balance kept its parent.
+- Willow Creek in the browser: match confirmed, name kept, phone updated, administrator added in one submission. Four results in one History entry, both writes read back, no new queue rows, and nothing new on a rerun.
+- Failures in the browser: with the phone write refused, the administrator was still added and the retry sent only the phone. With the parent change refused on the record to keep, the duplicate was recorded as Not attempted.
+- Saved review: opened by the new version with the same 65 decisions, snapshot and run history, compared row by row. The simulated CRM file is unchanged.
+- No request that creates, updates or deletes was sent to the live CRM.
+
+**Still separate steps** (a second pass)
+
+- Adding the administrator after an account is created: Amberly Manor, Batavia, Carlisle, Marietta and Tiffin, and Union Square, Kettering or Willow Creek if their matches are ruled out.
+- Creating the account after the last possible match is ruled out: Union Square, Kettering, Willow Creek.
+- Moving a contact off a duplicate: Owosso, or any facility where the record being marked has a contact the kept one lacks.
+- Pointing an account kept for billing at an existing account whose parent has to be corrected first. No facility is in this position today.
+
+**Worth knowing**
+
+- The page no longer uses `/api/decide`, which decides one item at a time. It is still there and the older tests use it.
+- The README screenshots now use the invented test data, because each row shows account IDs.
 
 ## Overnight pass, 24 December 2026
 
@@ -55,7 +79,7 @@ The tests pass on an exported copy of each of these commits, not only on the las
 
 - Approved view: all 57 approvals on 34 accounts carry the right badge and outcome, including 17 accounts with one approval and 4 with both outcomes.
 - Header: the CRM browser link and the copy time are gone; "Simulated CRM" stays.
-- Both screenshots are in `Docs/screenshots/`, taken from a rehearsal. They show no street address, phone number, person, record ID or amount, because the list is filtered to name and parent-company findings. The saved review was restored afterwards.
+- Both screenshots (since replaced, see above) were taken from a rehearsal. They show no street address, phone number, person, record ID or amount, because the list is filtered to name and parent-company findings. The saved review was restored afterwards.
 - README: the commands `npm test`, `npm run check` and `npm run sim:reset` were run. The last two ran on a throwaway copy.
 - No create, update or delete was sent to the live CRM.
 
@@ -103,7 +127,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 159 tests, 159 pass, 0 fail |
+| Automated tests (`npm test`) | 178 tests, 178 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

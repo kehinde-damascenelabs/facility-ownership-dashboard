@@ -18,7 +18,7 @@ The dashboard has three tabs:
 
 1. **CRM Accounts** lists every facility account. It shows whether each record is linked to a website listing and, separately, whether its fields agree. A record can be the right building and still be wrong.
 2. **Source Listings** lists every community read from the website and the account it is linked to.
-3. **Review Queue** has one item for each difference. Its views are All items, Needs decision, Approved, Rejected, Unresolved and History. All items, Approved and History group by CRM account ID, so two accounts with the same name stay separate.
+3. **Review Queue** has one row for each facility. Open it to answer every question about that facility and submit the answers together. Each choice still gets its own result. Accounts are always shown with their CRM ID, so two with the same name stay separate.
 
 **Run Check** reads the website and the CRM and works out the queue. The same code can run once a day from the command line. There is also a simulated CRM, so I could test writes without touching the real one.
 
@@ -65,7 +65,7 @@ The record's current parent company is never used as evidence, because the paren
 
 Chagrin Falls links this way. The names have nothing in common, but the street address and the administrator match, so the tool proposes a rename and nothing else.
 
-Once a record is linked, each differing field is its own item: name, parent, address, phone, administrator and care type. Approving the parent fix for Lima leaves its phone and administrator waiting for their own decisions.
+Once a record is linked, each differing field is its own choice: name, parent, address, phone, administrator and care type. I can fix Lima's parent and leave its phone and administrator open in the same row.
 
 ### Uncertain matches
 
@@ -90,25 +90,37 @@ Duplicates are never merged or deleted. The extra record gets `duplicate_of_acco
 
 ## Reviewing a proposed change
 
-Open the Review Queue and choose **Needs decision**.
+Open the Review Queue and choose **Needs decision**. Each row is a facility, with its CRM accounts and the number of open choices.
 
-![Review Queue on the Needs decision view in the simulator, before any approvals: name and parent-company findings, each marked Needs decision and Ready to approve](Docs/screenshots/needs-decision.jpg)
+![Review Queue on the Needs decision view: one row per facility, with its CRM accounts and IDs, the number of open choices and what they are about](Docs/screenshots/needs-decision.jpg)
 
-*Simulator screenshot. A fresh rehearsal with 53 items to decide and none approved. I filtered it to name and parent-company findings so that no contact details are in the picture.*
+*Simulator screenshot with invented test data, before any decision.*
 
-Open a row. You get the CRM value beside the website value, why the tool thinks they're the same facility, and exactly what approving would do.
+Open a row. It shows the website listing beside each CRM record and the evidence for and against a match. If a match is uncertain, it also shows which choices open up if you confirm it and which if you rule it out. That preview saves nothing, and nothing is selected for you.
 
-![An opened finding in the simulator: the CRM name Riverbend Manor Care Center beside the website name Bellhaven of Chagrin Falls, the matching evidence, the proposed rename, and the Approve and apply, Reject and Unresolved buttons](Docs/screenshots/finding-detail.jpg)
+Willow Creek is the case I designed this around. The CRM has "Sunny Acres Retirement Home" at the listing's address, with a different name and phone and no administrator. In one submission I can confirm it's the same facility, keep the CRM name, update the phone and add the administrator.
 
-*Simulator screenshot. One finding opened, with its evidence and proposed action.*
+![An open facility review: Same facility is chosen, the CRM name is kept, the phone is updated and the administrator is added. Below, a list of exactly what submitting will do, the note, and the Submit button](Docs/screenshots/facility-review.jpg)
 
-Then choose one:
+*Simulator screenshot with invented test data. The box at the bottom lists what will happen before anything is sent.*
 
-- **Approve and apply** carries out the change. On some items the button reads **Approve: keep as is** or **Approve: same facility**, and nothing is sent to the CRM.
-- **Reject** turns the proposal down. You have to give a reason.
-- **Unresolved** records that there isn't enough evidence yet. You have to give a reason here too, and no CRM status changes.
+- **Update** carries out the change. **Keep CRM value** leaves the record alone. **Decide later**, or no choice at all, leaves that field open and doesn't hold back the rest.
+- A match can be **Same facility**, **Different facility** or **Leave unresolved**.
+- For a possible duplicate, both accounts are shown and you say which one to keep. The other is only marked once you've chosen.
+- One note covers the submission. It's required if you leave something unresolved or go against a recommendation.
 
-Some items wait for another one first. An administrator can't be added to a new account until the account exists, so that item says what has to happen first and links to it.
+If one change fails, the others carry on. A step that relies on the failed one is recorded as **Not attempted**. For example, a duplicate isn't marked if the record being kept couldn't be moved to the right parent. If the billing rule stops a parent change, nothing else is written to that account. The result says what succeeded, what failed and what is still open, and a retry sends only what's missing.
+
+**History** has one entry for each submission, with every choice and its result inside.
+
+Some work is still a separate step, because it needs a record that doesn't exist yet or a change that has to finish first:
+
+- adding the administrator to a newly created account
+- creating the account after you rule out the last possible match
+- moving a contact off a record once it's marked as a duplicate
+- pointing an account kept for billing at an existing account whose parent is corrected first
+
+These appear in the same row when they're ready.
 
 **Reset review** (simulator only) opens a rehearsal: a separate copy of the simulated CRM as it was seeded, with an empty History. Decide anything you like there, then press **Return to saved review**. The saved decisions and CRM values stay as they were.
 
@@ -147,9 +159,9 @@ The website read is real. Everything that involves a CRM write was done in the s
 | Read accounts and contacts | Yes | Yes, read-only. 121 accounts and 67 contacts |
 | Apply an approved change and read it back | 52 changes, all read back | **Not done. Nothing has been written** |
 | Keep-and-create, duplicates, contacts | Yes | Not verified |
-| Retries and failures | Automated tests | Not verified |
+| Retries and failures | Automated tests, and two forced failures in the browser | Not verified |
 
-The check of 23 December 2026 read 35 communities (34 in a three-page directory and one announced only on the home page) against 115 facility accounts and produced 59 items across 32 facilities. In the simulator my saved review has 52 changes applied, 5 approved with no CRM change, 7 unresolved and 1 rejected. The agent proposed those decisions from the evidence, and it marked Willow Creek as the one it was least sure about. `[TO CONFIRM: that you have reviewed them in Docs/decision-log.md and agree, especially Erie, Willow Creek and Union Square.]`
+The check of 23 December 2026 read 35 communities (34 in a three-page directory and one announced only on the home page) against 115 facility accounts and produced 59 items across 32 facilities. The decisions in my saved review were recorded one at a time, before the facility review existed, and History still lists them that way. In the simulator that review has 52 changes applied, 5 approved with no CRM change, 7 unresolved and 1 rejected. The agent proposed those decisions from the evidence, and it marked Willow Creek as the one it was least sure about. `[TO CONFIRM: that you have reviewed them in Docs/decision-log.md and agree, especially Erie, Willow Creek and Union Square.]`
 
 Two things could behave differently on the real CRM. Its API description lists the create and update endpoints without their fields, so the simulator assumes they match the fields that reads return. It also has no account with the status "Needs Review" today, though the assignment allows it.
 
@@ -161,7 +173,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 The checks on its work:
 
-- `npm test` runs 159 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
+- `npm test` runs 178 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
 - The agent drove the dashboard in a browser against the simulated CRM for the named cases.
 - Separate reviewer agents did a code review, a configuration audit and their own comparison from the saved website pages and CRM data. That comparison found no wrong link or value. The code review found two ways a retry or a late billing change could have caused a wrong write. Both are fixed and tested.
 - The two runs agree on 42 differences across 30 linked records.
@@ -178,7 +190,7 @@ The [decision log](Docs/decision-log.md) has each finding and where the two runs
 | `src/site/` | Reads the operator's website |
 | `src/crm/` | CRM client (writes blocked unless switched on) and the simulated CRM |
 | `src/match/` | Text clean-up, the matching rule and the review items |
-| `src/review/` | Decision storage, item status and the code that applies a change |
+| `src/review/` | Decision storage, item status, the facility review and submission, and the code that applies a change |
 | `src/pipeline.js` | Run Check |
 | `src/reviews.js` | Reset review and Return to saved review |
 | `src/server.js`, `public/` | The dashboard |
