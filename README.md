@@ -144,7 +144,7 @@ Some choices depend on another one, and they go in the same submission:
 
 A dependent choice sits under the one it relies on, marked ↳, and can't be picked without it. It's sent only after the first change has been read back from the CRM. Before sending it, the tool looks at the record again and stops if it's no longer what you approved.
 
-**Reset review** (simulator only) opens a rehearsal: a separate copy of the simulated CRM as it was seeded, with an empty History. Decide anything you like there, then press **Return to saved review**. The saved decisions and CRM values stay as they were.
+**Reset review** (simulator only) opens a rehearsal: a separate copy of the simulated CRM as it was seeded, with an empty History. Decide anything you like there, then press **Return to saved review**, the button that appears beside **Reset review** during a rehearsal. The saved decisions and CRM values stay as they were.
 
 ## How an approved change is written and read back
 

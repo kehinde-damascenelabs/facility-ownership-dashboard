@@ -51,6 +51,13 @@ The tests pass on an exported copy of each of these commits, not only on the las
 
 **The history was rebuilt once before anything was pushed.** The first test data had copied a few real values from the CRM and the website: seven street addresses, one person's name and six billing amounts. It also reused real street names with the house number changed. I replaced all of them with invented values in every commit, dropped the commit whose only job had been to replace some of them later, and checked the result three ways: the tests give the same pass list on each rebuilt commit as on the original, the files outside `test/` are byte-for-byte the same, and a search of the rebuilt history for the 701 real values finds only the three code numbers named under "Search result" below. The old commits were never pushed. They still exist in this computer's local git storage until git clears them out on its own schedule.
 
+## Quieter header for the demo, 24 December 2026
+
+- A rehearsal shows no banner, no CRM badge and no "Rehearsal prepared" message. **Return to saved review** sits beside **Reset review** in the toolbar, only during a rehearsal.
+- "Source: website connected" is no longer shown. "No source connected" and the All operators source label stay, because they limit what is on screen.
+- The CRM badge stays on the saved review and always shows for a live CRM.
+- Checked in a browser on a copy of the saved review: reset, one approval, one rejection, a missing-note error, a Run Check and the return. The restored review was identical to the one before the reset.
+
 ## Operator scopes and CRM data quality findings, 24 December 2026
 
 The Operator menu lists All operators, each parent company in the CRM and No operator. The rules are in `src/match/audit.js` and the scopes in `src/review/scopes.js`. A finding has no action and takes no decision, so it is kept apart from the review items and cannot be submitted.

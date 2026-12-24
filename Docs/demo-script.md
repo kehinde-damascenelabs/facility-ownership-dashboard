@@ -25,7 +25,7 @@ Before each new take, stop the dashboard and run:
 npm run sim:reset
 ```
 
-**Reset review** in the dashboard also gives a clean rehearsal without restarting, and leaves your saved review alone. It starts with the check already done, so the empty-dashboard opening (0:00 and 0:12) does not apply to it.
+**Reset review** in the dashboard also gives a clean rehearsal without restarting, and leaves your saved review alone. It starts with the check already done, so the empty-dashboard opening (0:00 and 0:12) does not apply to it, and the header shows no status line until you press **Run Check**. The only sign of a rehearsal on the page is the **Return to saved review** button beside **Reset review**. It brings back the saved review and its History.
 
 Keep the terminal and the `.env` file off screen. The token must not appear in the recording.
 
