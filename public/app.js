@@ -381,17 +381,14 @@ function accountsTab() {
   ];
   const order = { linked: 0, unconfirmed: 1, unverified: 2, not_listed: 3, successor: 4, legacy: 5, duplicate: 6, ruled_out: 7, unrelated: 8 };
   const rows = accountsHere().sort((a, b) => (source ? order[a.link] - order[b.link] : 0) || a.name.localeCompare(b.name));
-  const c = S.counts;
-  const op = h(S.operator.name);
-  const isNone = scope().key === 'none';
-  const shared = rows.filter(related).length;
-  return renderTable({
-    id: 'accounts', columns, rows, rowId: (a) => a.account_id,
-    lede: !source
-      ? `${isNone ? `Every facility account with no parent company in the CRM (${rows.length}).` : `Every facility account filed under ${h(scope().name)} in the CRM (${rows.length}).`} <b>No source connected:</b> there is no website to compare these records with, so what is shown comes from the CRM alone.${shared ? ` Evidence ties ${shared} of them to ${op}, and that comparison is under ${op}.` : ''}`
-      : !everyone() ? `<b>${rows.length} of ${c.facilityAccounts} CRM accounts</b> · Includes accounts filed under ${h(operatorBrand())} and accounts that evidence connects to ${h(operatorBrand())}, regardless of their CRM parent.`
-      : `Every facility account in the CRM (${c.facilityAccounts}), each shown once. The ${c.parentAccounts} parent-company accounts are left out. Only ${op} has a website connected, so the website columns speak for the ${shared} accounts tied to it. <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one. Point at any status, or tab to it, to see what it means.`,
-  });
+  // One line: how many accounts, and which. What the statuses mean is in their tooltips.
+  const total = `<b>${plural(rows.length, 'CRM facility account')}</b> · `;
+  const brand = h(operatorBrand());
+  const lede = everyone() ? `${total}Website comparisons are available for ${h(S.operator.name)}.`
+    : source ? `<b>${rows.length} of ${S.counts.facilityAccounts} CRM accounts</b> · Includes accounts filed under ${brand} and accounts that evidence connects to ${brand}, regardless of their CRM parent.`
+    : scope().key === 'none' ? `${total}No parent company is recorded.`
+    : `${total}Filed under ${h(scope().name)}. No website source is connected.`;
+  return renderTable({ id: 'accounts', columns, rows, rowId: (a) => a.account_id, lede });
 }
 
 function listingsTab() {
