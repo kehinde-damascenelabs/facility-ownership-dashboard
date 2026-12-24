@@ -4,6 +4,11 @@
   --ok: #17694a; --ok-bg: #e3f4ec; --warn: #8a5a00; --warn-bg: #fdf1d4; --bad: #a12c2c; --bad-bg: #fbe6e4;
   --info: #25557d; --info-bg: #e4eff8; --mute-bg: #eceef2;
   --radius: 8px;
+  /* Space between the page and the left and right edges of the window. The
+     header, the tab bar and the page body all use this one value, so their
+     edges line up. It stays at 20px on a phone and grows with the window,
+     up to 56px, so the tables still get most of the width. */
+  --gutter: clamp(20px, 4vw, 56px);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -12,7 +17,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .brand strong { font-size: 16px; }
 .operator { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
@@ -35,13 +40,13 @@ button { cursor: pointer; }
 .btn.small { padding: 3px 9px; font-size: 12.5px; }
 .btn.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 
-.tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: 4px; padding: 0 var(--gutter); background: var(--panel); border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; background: none; padding: 11px 14px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; }
 .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .count { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--mute-bg); color: var(--muted); }
 .count.hot { background: var(--warn-bg); color: var(--warn); }
 
-main { padding: 16px 20px 60px; overflow-x: auto; min-height: 70vh; }
+main { padding: 16px var(--gutter) 60px; overflow-x: auto; min-height: 70vh; }
 .empty { background: var(--panel); border: 1px dashed var(--line); border-radius: var(--radius); padding: 40px; text-align: center; color: var(--muted); }
 .lede { color: var(--muted); margin: 0 0 12px; max-width: 110ch; }
 .lede b { color: var(--ink); }
