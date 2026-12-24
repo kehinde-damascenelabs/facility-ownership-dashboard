@@ -836,8 +836,8 @@ function ownershipHtml(e, draft, facility, settled = false) {
   // Figures are from the latest check. After a decision they may no longer be the ones it rested on.
   const moved = settled && type !== 'other' && held !== (type !== 'direct');
   const evidence = settled ? [] : e.evidence.filter((x) => !x.text.startsWith('Billing check:'));
-  return `<div class="question ownership">
-    <h5><span>${h(e.title)}</span> ${settled ? '' : e.status === 'open' ? badge(STANCE[e.stance]) : badge(STATUS[e.status])}</h5>
+  return `<div class="${settled ? 'question ' : ''}ownership">
+    <h5><span>${h(KIND.parent)}</span> <span class="sub">${h(e.title)}</span> ${settled ? '' : e.status === 'open' ? badge(STANCE[e.stance]) : badge(STATUS[e.status])}</h5>
     <div class="own">
       <div>
         <b class="label">CRM account</b><div>${accountTag(e.accountId, e.accountName)}</div>
@@ -901,24 +901,22 @@ function reviewHtml(facility) {
   const required = noteNeeded(draft, steps);
   const changes = steps.filter((s) => s.choice === 'update').length;
   const asks = matches.length || duplicates.length || fields.length;
-  // An ownership change has its own block, with the billing figures it rests on.
-  // It comes first unless an earlier answer decides which record it is about.
+  // The evidence comes first, then any question that decides which record this is
+  // about, then every field choice in one section, then what submitting does.
+  // An ownership change has its own block there, with the billing figures it rests on.
   const owns = (i) => i.kind === 'parent';
   const others = fields.filter((i) => !owns(i));
   const all = recommended.length > 1 ? ` <button class="btn small" data-act="select-recommended" data-facility="${h(facility)}" type="button">Select the ${recommended.length} recommended${recommended.some(owns) ? ", ownership included" : ""}</button>` : '';
-  const ownership = [...fields.filter(owns).map((i) => ownershipHtml(i, draft, facility)), ...settled.filter(owns).map((e) => ownershipHtml(e, draft, facility, true))].join('');
-  const leads = !matches.length && !duplicates.length;
 
   return `${facilityBar(facility)}<div class="review">
-    ${leads ? ownership : ''}
     ${comparison && comparison.records.length ? `<b class="label evidence">Evidence: the website listing beside each CRM record</b>${comparisonTable(comparison, null)}` : ''}
     ${draft.notice ? `<div class="notice">${h(draft.notice)}</div>` : ''}
     ${matches.map((i) => matchHtml(i, draft, facility)).join('')}
     ${duplicates.length ? keepHtml(duplicates, draft, facility) : ''}
-    ${leads ? '' : ownership}
-    ${others.length ? `<div class="question"><h5>What should happen to each ${ownership ? 'other ' : ''}field?${all}</h5>${fieldsHtml(others, draft, facility)}</div>` : all}
+    ${fields.length ? `<div class="question choices"><h5>What should happen to each field?${all}</h5>
+      ${fields.filter(owns).map((i) => ownershipHtml(i, draft, facility)).join('')}
+      ${others.length ? fieldsHtml(others, draft, facility) : ''}</div>` : ''}
     ${later.length ? `<div class="question"><h5>Waiting on something else</h5><ul class="why">${later.map((i) => `<li class="info"><b>${h(i.title)}</b> ${h(personOf(i))} <span class="sub">${h(i.waitingOn ?? `Follows from "${draft.seen.items.find((x) => x.key === i.after).change.summary}", which is already decided. Change that choice to include this.`)}</span></li>`).join('')}</ul></div>` : ''}
-    ${settled.length ? `<div class="question"><h5>Already decided for this facility</h5>${queueTable([['Finding', ''], ['Decision', 'c-status'], ['Note', 'c-reason']], settled.map((e) => ({ id: e.id, name: e.title, cells: [`${h(e.title)}<div class="sub">${accountTag(e.accountId, e.accountName)}</div>`, statusCell(e), reasonCell(e)], detail: () => detailOf(e) })), 'inner')}</div>` : ''}
     ${asks ? `<div class="question submit">
       <h5>What submitting will do</h5>
       ${steps.length ? `<ol class="plan">${steps.map((s) => `<li>${stepHtml(s, draft, steps)}</li>`).join('')}</ol>` : '<p class="sub">Nothing is chosen yet, so there is nothing to submit.</p>'}
@@ -930,6 +928,8 @@ function reviewHtml(facility) {
       <div class="buttons"><button class="btn approve" data-act="submit-review" data-facility="${h(facility)}" type="button"${!steps.length || busy ? ' disabled' : ''}>${ui.busy.has(rowIdOf(facility)) ? 'Submitting…' : steps.length ? `Submit ${plural(steps.length, 'choice')}${changes ? `, ${plural(changes, 'CRM change')}` : ''}` : 'Submit'}</button>
         ${steps.length || draft.note ? `<button class="btn" data-act="clear-review" data-facility="${h(facility)}" type="button"${busy ? ' disabled' : ''}>Clear choices</button>` : ''}</div>
     </div>` : ''}
+    ${settled.filter(owns).map((e) => ownershipHtml(e, draft, facility, true)).join('')}
+    ${settled.length ? `<div class="question"><h5>Already decided for this facility</h5>${queueTable([['Finding', ''], ['Decision', 'c-status'], ['Note', 'c-reason']], settled.map((e) => ({ id: e.id, name: e.title, cells: [`${h(e.title)}<div class="sub">${accountTag(e.accountId, e.accountName)}</div>`, statusCell(e), reasonCell(e)], detail: () => detailOf(e) })), 'inner')}</div>` : ''}
   </div>`;
 }
 
@@ -1559,6 +1559,8 @@ async function refresh() {
   if (ui.running || ui.busy.size || ui.switching) return;
   try {
     const fresh = await api('/api/state');
+    // Redrawing replaces the buttons, which would lose the click that brought the page into focus.
+    if (JSON.stringify(fresh) === JSON.stringify(S)) return;
     // A newer check than the one on screen answers the question a lost request left open.
     if (fresh.latestRun?.id !== S.latestRun?.id) ui.runError = null;
     adopt(fresh);
