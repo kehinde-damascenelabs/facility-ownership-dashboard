@@ -113,14 +113,14 @@ If one change fails, the others carry on. A step that relies on the failed one i
 
 **History** has one entry for each submission, with every choice and its result inside.
 
-Some work is still a separate step, because it needs a record that doesn't exist yet or a change that has to finish first:
+Some choices depend on another one, and they go in the same submission:
 
-- adding the administrator to a newly created account
-- creating the account after you rule out the last possible match
-- moving a contact off a record once it's marked as a duplicate
-- pointing an account kept for billing at an existing account whose parent is corrected first
+- creating the account once you rule out the last possible match
+- adding the administrator to an account that is being created
+- moving a contact off a record that is being marked as a duplicate
+- pointing an account kept for billing at an existing account whose parent is being corrected
 
-These appear in the same row when they're ready.
+A dependent choice sits under the one it relies on, marked ↳, and can't be picked without it. It's sent only after the first change has been read back from the CRM. Before sending it, the tool looks at the record again and stops if it's no longer what you approved.
 
 **Reset review** (simulator only) opens a rehearsal: a separate copy of the simulated CRM as it was seeded, with an empty History. Decide anything you like there, then press **Return to saved review**. The saved decisions and CRM values stay as they were.
 
@@ -173,7 +173,7 @@ I ran this project twice. The first time I worked through it in phases with an A
 
 The checks on its work:
 
-- `npm test` runs 178 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
+- `npm test` runs 194 tests of the matching rules, the named cases, writes and retries, reruns, failures and settings. Their addresses, phone numbers, people, record IDs and amounts are invented.
 - The agent drove the dashboard in a browser against the simulated CRM for the named cases.
 - Separate reviewer agents did a code review, a configuration audit and their own comparison from the saved website pages and CRM data. That comparison found no wrong link or value. The code review found two ways a retry or a late billing change could have caused a wrong write. Both are fixed and tested.
 - The two runs agree on 42 differences across 30 linked records.

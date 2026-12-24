@@ -51,6 +51,24 @@ The tests pass on an exported copy of each of these commits, not only on the las
 
 **The history was rebuilt once before anything was pushed.** The first test data had copied a few real values from the CRM and the website: seven street addresses, one person's name and six billing amounts. It also reused real street names with the house number changed. I replaced all of them with invented values in every commit, dropped the commit whose only job had been to replace some of them later, and checked the result three ways: the tests give the same pass list on each rebuilt commit as on the original, the files outside `test/` are byte-for-byte the same, and a search of the rebuilt history for the 701 real values finds only the three code numbers named under "Search result" below. The old commits were never pushed. They still exist in this computer's local git storage until git clears them out on its own schedule.
 
+## Dependent steps in the same submission, 24 December 2026
+
+The four kinds of work that used to need a second submission are now part of the first one. The follow-up step is worked out on a throwaway copy of the snapshot (`src/review/imagine.js`), so nothing is saved and the CRM is not asked. When the submission is carried out, the step waits for the one before it to be read back, is looked up again under the real record ID, and is sent only if it is still what was approved.
+
+**Passed, all in isolated simulator copies**
+
+- Full dataset: one submission for each of the 32 facilities, with every match answered "same", then "different", then "unresolved". Nothing was left waiting. The only open choice was the Sandusky "possible new operator" question, which the check leaves alone on purpose. No submission changed another facility's row, and a rerun opened nothing new.
+- The same with the first CRM change of 28 facilities made to fail, once before it was saved and once after. Each time 9 dependent steps were recorded as Not attempted. Retries ended with 8 new accounts, 15 administrators and no record created twice.
+- Every account with revenue and an unpaid balance kept its parent in all five runs.
+- In the browser: Willow Creek ruled out, with its account and administrator created together, also after a lost answer and a retry. Owosso (duplicate and contact), Tiffin (ownership change and administrator) and the Port Clinton preview when the second record is kept.
+- Saved review: the same 65 decisions, snapshot and runs after opening it with this version. The simulated CRM file is unchanged.
+- No request that creates, updates or deletes was sent to the live CRM.
+
+**Worth knowing**
+
+- Pointing an account kept for billing at an account whose parent is corrected in the same submission is covered by a test only. No facility is in that position today.
+- If the administrator of the record you keep is the contact being moved to it, the move goes first and no second contact is added.
+
 ## One review and one submission per facility, 24 December 2026
 
 **Passed, all in isolated simulator copies**
@@ -61,7 +79,7 @@ The tests pass on an exported copy of each of these commits, not only on the las
 - Saved review: opened by the new version with the same 65 decisions, snapshot and run history, compared row by row. The simulated CRM file is unchanged.
 - No request that creates, updates or deletes was sent to the live CRM.
 
-**Still separate steps** (a second pass)
+**Separate steps at the time** (since added to the same submission, see above)
 
 - Adding the administrator after an account is created: Amberly Manor, Batavia, Carlisle, Marietta and Tiffin, and Union Square, Kettering or Willow Creek if their matches are ruled out.
 - Creating the account after the last possible match is ruled out: Union Square, Kettering, Willow Creek.
@@ -127,7 +145,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 178 tests, 178 pass, 0 fail |
+| Automated tests (`npm test`) | 194 tests, 194 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |
