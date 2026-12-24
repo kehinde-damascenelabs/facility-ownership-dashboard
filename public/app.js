@@ -72,8 +72,8 @@ const KIND = {
   administrator: 'Administrator', care: 'Care type', status: 'Status', contact_move: 'Contact', possible_match: 'Possible match',
   not_listed: 'Not on website', possible_successor: 'Possible new operator',
   unconfirmed: ACCOUNT_LINK.unconfirmed[0], unverified: ACCOUNT_LINK.unverified[0],
-  inactive_balance: 'Billing verification', inactive_contact: 'Inactive with a contact', missing_parent: 'No parent company', missing_contact: 'No contact',
-  two_administrators: 'Two administrators', care_type_name: 'Care type from name', parent_name: 'Parent from name', shared_email: 'Shared email',
+  inactive_balance: 'Billing verification', missing_parent: 'No parent company', missing_contact: 'No contact',
+  two_administrators: 'Two administrators', shared_email: 'Shared email',
 };
 // The two kinds of work in the Review Queue. One compares a website with the
 // CRM and takes a decision. The other looks at the CRM alone and is to verify.
@@ -85,7 +85,6 @@ const PRIORITY = { high: ['High priority', 'bad'], medium: ['Medium priority', '
 const SIGNAL = {
   conflict: ['Records conflict', 'warn', 'Two recorded facts do not fit together.'],
   gap: ['Gap to verify', 'muted', 'The CRM does not say. A blank is not an error by itself.'],
-  weak: ['Weak signal', 'muted', 'Read from a name. It proves nothing by itself.'],
 };
 const NO_SOURCE = ['No source connected', 'muted', 'No website is connected for this operator, so its records are not compared with one.'];
 // A possible match is filed in the Review Queue under the same two labels as

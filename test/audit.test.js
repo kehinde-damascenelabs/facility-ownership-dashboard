@@ -70,34 +70,32 @@ test('what the website review already asks is not asked again', async (t) => {
   assert.match(old.evidence.at(-1).text, /open question in source reconciliation/);
 });
 
-test('a care type or parent read from a name is a weak signal', async (t) => {
+test('a name, or a contact on an inactive account, is no reason for a finding', async (t) => {
   const { state } = await check(t, (d) => {
     d.accounts.push(
-      extra('A-REHAB', 'Quarry Nursing & Rehabilitation'),
-      extra('A-MATCH', 'Quarry Assisted Living'),
-      extra('A-BRAND', 'Millrace Village'),
-      extra('A-PART', 'Millraceton Village'),
+      extra('A-REHAB', 'Quarry Nursing & Rehabilitation', { status: 'Inactive' }),
+      extra('A-BRAND', 'Millrace Village', { status: 'Inactive' }),
+      extra('A-HILL', 'Quarry Hill', { status: 'Inactive', outstanding_ar: 300 }),
     );
-    d.accounts.find((a) => a.account_id === 'A-MAPLE').name = 'Bellhaven Nursing of Maplewood';
+    d.contacts.push(person('C-REHAB', 'A-REHAB', 'Still Here', 'Director of Nursing'), person('C-HILL', 'A-HILL', 'Also Here', 'Administrator'));
+    d.accounts.find((a) => a.account_id === 'A-GOSHEN').care_type = 'Independent Living';
   });
-  assert.deepEqual(keys(state, 'care_type_name'), ['audit|care_type_name|A-REHAB'], 'a linked account is compared with its website instead');
-  assert.deepEqual(keys(state, 'parent_name'), ['audit|parent_name|A-BRAND']);
-  for (const f of [of(state, 'care_type_name', 'A-REHAB'), of(state, 'parent_name', 'A-BRAND')]) {
-    assert.deepEqual([f.priority, f.signal], ['low', 'weak']);
-    assert.match(f.evidence[0].text, /weak signal/);
-  }
+  const about = (id) => state.audit.filter((f) => f.accountIds.includes(id)).map((f) => f.kind);
+  assert.deepEqual([about('A-REHAB'), about('A-BRAND')], [[], []]);
+  assert.deepEqual(about('A-HILL'), ['inactive_balance'], 'an unpaid balance is still raised, contact or not');
+  assert.equal(of(state, 'inactive_balance', 'A-HILL').priority, 'high');
+  // What the website publishes is evidence, so those comparisons are untouched.
+  for (const key of ['care|A-GOSHEN', 'parent|A-LIMA']) assert.ok(state.items.some((i) => i.key === key), key);
 });
 
-test('contacts: active on an inactive account, two administrators, one email for two people', async (t) => {
+test('contacts: two administrators, one email for two people', async (t) => {
   const { state } = await check(t, (d) => {
-    d.accounts.push(extra('A-SHUT', 'Quarry Glen', { status: 'Inactive' }));
     d.contacts.push(
-      person('C-SHUT', 'A-SHUT', 'Still Here', 'Director of Nursing'), person('C-TWO', 'A-UNION', 'Second Admin', 'Administrator'),
+      person('C-TWO', 'A-UNION', 'Second Admin', 'Administrator'),
       person('C-E1', 'A-OTHER', 'Dana One', 'Nurse', { email: 'd@example.com' }), person('C-E2', 'A-UNION', 'Drew Two', 'Nurse', { email: 'D@example.com ' }),
       person('C-E3', 'A-MAPLE', 'Sam Same', 'Nurse', { email: 's@example.com' }), person('C-E4', 'A-UNION', 'Sam Same', 'Nurse', { email: 's@example.com' }),
     );
   });
-  assert.deepEqual(keys(state, 'inactive_contact'), ['audit|inactive_contact|A-SHUT']);
   assert.deepEqual(keys(state, 'two_administrators'), ['audit|two_administrators|A-UNION']);
   assert.deepEqual(keys(state, 'shared_email'), ['audit|shared_email|C-E1+C-E2'], 'the same person at two facilities may share an address');
   assert.deepEqual(of(state, 'shared_email', 'C-E1+C-E2').accountIds.sort(), ['A-OTHER', 'A-UNION']);

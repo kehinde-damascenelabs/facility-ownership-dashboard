@@ -158,7 +158,7 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
   const parents = snapshot.accounts.filter((a) => !facilityIds.has(a.account_id));
   const { operators, scopesOf } = operatorScopes({ operator, operatorParentId: evaluation.operatorParentId, accounts: evaluation.accounts, parents });
   const accountOf = new Map(evaluation.accounts.map((a) => [a.account_id, a]));
-  const audit = auditCrm({ accounts: evaluation.accounts, parents, contacts: snapshot.contacts, items: evaluation.items }).map((f) => {
+  const audit = auditCrm({ accounts: evaluation.accounts, contacts: snapshot.contacts, items: evaluation.items }).map((f) => {
     const a = accountOf.get(f.accountIds[0]);
     const key = a.facilityKey ?? a.listingId ?? `account:${a.account_id}`;
     const row = items.find((i) => i.reviewKey === key || i.facilityKey === key);
