@@ -393,6 +393,7 @@ const onAccount = (row) => (row.accountName && row.accountName !== row.facilityN
 const findingCell = (row) => `${h(row.title)}<div class="sub one-line">${onAccount(row) ? `${h(onAccount(row))} · ` : ''}${h(row.crmValue)} → ${h(row.siteValue)}</div>`;
 
 const outcomeText = (outcome) => `<span class="outcome">· ${h(outcome)}</span>`;
+const approvedAs = (outcome) => `${badge(STATUS.approved)} ${outcomeText(outcome)}`;
 const statusCell = (e) => {
   if (e.record) return `${badge(DECISION[e.record.decision])} ${outcomeText(e.outcome)}<div class="sub">${h(when(e.record.decidedAt))}</div>`;
   const decided = ['approved', 'rejected', 'unresolved'].includes(e.status);
@@ -506,7 +507,8 @@ function groupedTable(view, shown) {
       const first = inTime.find((e) => e.approval.changes.length) ?? inTime[0];
       cells = [
         account.html,
-        outcomes.map(([outcome, n]) => `<div>${h(outcome)}${outcomes.length > 1 ? ` <span class="sub">(${n})</span>` : ''}</div>`).join(''),
+        // One line for each outcome, so a row with both says so.
+        outcomes.map(([outcome, n]) => `<div>${approvedAs(outcome)}${outcomes.length > 1 ? ` <span class="sub">(${n})</span>` : ''}</div>`).join(''),
         `${h(first.approval.summary)}${entries.length > 1 ? ` + ${entries.length - 1} more` : ''}<div class="sub">${plural(entries.length, 'approval')}</div>`,
         h(when(latest.decidedAt)),
       ];
@@ -528,7 +530,7 @@ function groupedTable(view, shown) {
         return queueTable([['Approval', 'c-change'], ['Status', 'c-outcome'], ['Before', ''], ['After', ''], ['Verification', 'c-verify']],
           inTime.map((e) => ({ id: e.id, name: `${e.facilityName}, ${e.title}`, cells: [
             `${h(e.approval.summary)}<div class="sub">${h(e.title)}${e.facilityName !== account.name ? ` · for ${h(e.facilityName)}` : ''}</div><div class="sub">${h(when(e.approval.decidedAt))}</div>`,
-            h(e.outcome), valueLines(e.approval, 'before'), valueLines(e.approval, 'after'), verification(e.approval),
+            approvedAs(e.outcome), valueLines(e.approval, 'before'), valueLines(e.approval, 'after'), verification(e.approval),
           ], detail: () => detailOf(e) })), 'inner');
       }
       return queueTable([['When', 'c-date'], ['Finding', ''], ['Outcome', 'c-status'], ['Reason', 'c-reason']],

@@ -124,9 +124,9 @@ table.queue col.c-finding { width: 30%; }
 table.queue col.c-status { width: 22%; }
 table.queue col.c-account { width: 28%; }
 table.queue col.c-date { width: 16%; }
-table.queue col.c-change { width: 20%; }
-table.queue col.c-outcome { width: 13%; }
-table.queue col.c-verify { width: 26%; }
+table.queue col.c-change { width: 18%; }
+table.queue col.c-outcome { width: 17%; }
+table.queue col.c-verify { width: 25%; }
 table.queue col.c-reason { width: 34%; }
 /* The table inside an account row: the findings or decisions of that account. */
 table.queue.inner { min-width: 0; }
