@@ -9,7 +9,7 @@ import { loadConfig, describeMode, configProblems } from '../src/config.js';
 import { request } from '../src/http.js';
 import { world, fakeSite, seededSimulator, liveClient, directFetch, testConfig, find } from './helpers/world.js';
 
-const decide = (app, key, decision = 'approve', reason = '') => app.decide({ key, fingerprint: find(app.getState(), key).fingerprint, decision, reason });
+import { decide } from './helpers/decide.js';
 
 test('a client without write permission refuses every write before any network call', async () => {
   let calls = 0;

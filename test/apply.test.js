@@ -11,7 +11,7 @@ async function setup() {
   await app.runCheckNow('manual');
   return { app, sim };
 }
-const decide = (app, key, decision = 'approve', reason = '') => app.decide({ key, fingerprint: find(app.getState(), key).fingerprint, decision, reason });
+import { decide } from './helpers/decide.js';
 const tiffinAccounts = (sim) => [...sim.accounts.values()].filter((a) => a.name === 'Bellhaven of Tiffin');
 const writes = (sim) => sim.requests.filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path}`);
 
@@ -190,8 +190,8 @@ test('Sandusky: the review flag changes status and note, and leaves the parent a
   const { app, sim } = await setup();
   t.after(() => app.close());
   // With another operator's record at the address the tool does not recommend
-  // the flag by itself, so approving it needs the reviewer's reason.
-  await assert.rejects(() => decide(app, 'not_listed|A-SAND'), /needs your reason/);
+  // the flag by itself. The reviewer can still choose it.
+  assert.equal(find(app.getState(), 'not_listed|A-SAND').stance, 'none');
   assert.equal((await decide(app, 'not_listed|A-SAND', 'approve', 'Flag it while the operator is being confirmed.')).apply.status, 'applied');
   const a = sim.accounts.get('A-SAND');
   assert.equal(a.status, 'Needs Review');

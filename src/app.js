@@ -80,28 +80,10 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     return runCheck({ operator, readSite: readSite || scrape, crm, store, trigger, target: config.target });
   });
 
-  const decide = (input) => exclusive(async () => {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new UserError(400, 'A decision needs an item, its fingerprint and a decision.');
-    const { key, fingerprint, decision, reason } = input;
-    const item = readState().items.find((i) => i.key === key);
-    if (!item) throw new UserError(404, 'That item no longer exists. Refresh the page.');
-    if (item.fingerprint !== fingerprint) throw new UserError(409, 'The evidence for this item changed since it was shown. Refresh and review it again.');
-    if (!['approve', 'reject', 'unresolved'].includes(decision)) throw new UserError(400, 'Unknown decision.');
-    const why = String(reason ?? '').trim().slice(0, 2000);
-    if (item.status === 'waiting') throw new UserError(400, 'This item is waiting on another decision and cannot be decided yet.');
-    if (decision !== 'approve' && !why) throw new UserError(400, 'A reason is required to reject an item or mark it unresolved.');
-    if (decision === 'approve' && item.stance === 'none') {
-      if (item.action.type === 'none') throw new UserError(400, 'Nothing is proposed here, so there is nothing to approve. Reject it or mark it unresolved.');
-      if (!why) throw new UserError(400, 'The tool does not recommend this on its own evidence, so approving it needs your reason.');
-    }
-
-    return { apply: await carryOut(item, decision, why) };
-  });
-
   // Carries out one decision and saves it with its result. blocked is the reason
   // it must not be attempted, when an earlier step of its submission failed.
   // gone means an earlier step already left nothing to do.
-  async function carryOut(item, decision, why, { submission = null, blocked = null, gone = false } = {}) {
+  async function carryOut(item, decision, why, { submission, blocked = null, gone = false }) {
     // An approval is carried out in the same step as the click, against the
     // CRM this app points at right now, or not at all. Nothing ever sends a
     // saved approval later.
@@ -124,7 +106,7 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     }
     const { records, ...log } = apply;
     const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, after, metBy, ...shown } = item;
-    store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: submission ? { ...log, submission } : log });
+    store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: { ...log, submission } });
     if (records) store.patchSnapshot(operator.key, records);
     return log;
   }
@@ -172,5 +154,5 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
     store.close();
   }
 
-  return { config, operator, store, crm, sim, mode, getState, runCheckNow, decide, previewReview, submitReview, close };
+  return { config, operator, store, crm, sim, mode, getState, runCheckNow, previewReview, submitReview, close };
 }

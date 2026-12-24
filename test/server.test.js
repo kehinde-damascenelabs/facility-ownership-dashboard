@@ -55,39 +55,44 @@ test('a request addressed to another host name is refused', async (t) => {
   assert.equal((await raw(base, '/api/state', { Host: `localhost:${new URL(base).port}` })).status, 200);
 });
 
-test('Run Check and a decision work over HTTP', async (t) => {
+test('the retired one-item route is gone', async (t) => {
+  const { post } = await start(t);
+  assert.equal((await post('/api/decide', {})).status, 404);
+});
+
+test('Run Check and a submission work over HTTP', async (t) => {
   const { base, post } = await start(t);
   const run = await (await post('/api/run', {})).json();
   assert.equal(run.result.status, 'ok');
   assert.equal(run.state.items.length, 16);
   const item = find(run.state, 'phone|A-GOSHEN');
-  const decided = await post('/api/decide', { key: item.key, fingerprint: item.fingerprint, decision: 'approve' });
+  const decided = await post('/api/review/submit', { id: 'over-http', facility: item.reviewKey, choices: [{ key: item.key, fingerprint: item.fingerprint, choice: 'update' }] });
   assert.equal(decided.status, 200);
   const body = await decided.json();
-  assert.equal(body.apply.status, 'applied');
   assert.equal(find(body.state, 'phone|A-GOSHEN'), undefined);
-  assert.equal(body.state.history[0].key, 'phone|A-GOSHEN');
+  assert.deepEqual([body.state.history[0].key, body.state.history[0].applyStatus], ['phone|A-GOSHEN', 'applied']);
   assert.equal((await fetch(base + '/api/state')).status, 200);
 });
 
 test('requests that do not come from the dashboard page are refused', async (t) => {
   const { post } = await start(t);
   assert.equal((await post('/api/run', {}, {})).status, 403);
-  assert.equal((await post('/api/decide', { key: 'x' }, {})).status, 403);
+  assert.equal((await post('/api/review/submit', { id: 'x' }, {})).status, 403);
 });
 
 test('bad input gets a clear answer, not a crash', async (t) => {
   const { post } = await start(t);
   await post('/api/run', {});
-  const missing = await post('/api/decide', { key: 'nope', fingerprint: 'x', decision: 'approve' });
+  const choice = { key: 'phone|A-GOSHEN', fingerprint: 'x', choice: 'keep' };
+  const missing = await post('/api/review/submit', { id: 'nowhere-1', facility: 'nope', choices: [choice] });
   assert.equal(missing.status, 404);
-  const noReason = await post('/api/decide', { key: 'phone|A-GOSHEN', fingerprint: 'x', decision: 'reject' });
-  assert.equal(noReason.status, 409);
-  assert.match((await noReason.json()).error, /evidence for this item changed/);
+  const outdated = await post('/api/review/submit', { id: 'outdated-1', facility: 'bellhaven-of-goshen', choices: [choice] });
+  assert.equal(outdated.status, 409);
+  assert.match((await outdated.json()).error, /evidence for one of these choices changed/);
   // Valid JSON that is not an object used to crash the request.
   for (const body of [null, [], 'text', 7]) {
-    const res = await post('/api/decide', body);
+    const res = await post('/api/review/submit', body);
     assert.equal(res.status, 400, JSON.stringify(body));
-    assert.match((await res.json()).error, /needs an item, its fingerprint and a decision/);
+    assert.match((await res.json()).error, /needs its own ID/);
   }
 });

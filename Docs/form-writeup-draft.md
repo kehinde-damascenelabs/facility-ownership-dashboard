@@ -12,7 +12,7 @@ Facility ownership in the CRM goes stale whenever an operator buys, sells or ren
 
 **What I built**
 
-A local dashboard that reads every community from the operator's website and every facility account from the CRM, and turns each difference into one review item with its evidence and its exact effect. A reviewer approves, rejects, or marks it unresolved with a reason. Approved changes go through the CRM API with a read before and a read after. A create is sent at most once per approval, so a failed change can be approved again without making a second record. By default they go to a simulated copy of the CRM on my machine. The real CRM stays read-only until writes are switched on explicitly, and an approval saved earlier is never sent later.
+A local dashboard that reads every community from the operator's website and every facility account from the CRM, and turns each difference into a choice with its evidence and its exact effect. A reviewer opens one row per facility, answers everything about it and submits once: update, keep the CRM value, or decide later. An uncertain match can be left unresolved with a reason. Every choice keeps its own result. Approved changes go through the CRM API with a read before and a read after. A create is sent at most once per approval, so a failed change can be approved again without making a second record. By default they go to a simulated copy of the CRM on my machine. The real CRM stays read-only until writes are switched on explicitly, and an approval saved earlier is never sent later.
 
 **How to run it**
 

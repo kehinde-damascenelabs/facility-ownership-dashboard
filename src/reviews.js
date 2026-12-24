@@ -67,7 +67,6 @@ export function createReviews(saved, { fetchText } = {}) {
   return {
     getState: () => ({ ...current().getState(), review: { id: currentId(), rehearsal: !!rehearsal, canReset: available() } }),
     runCheckNow: (trigger, review) => on(review).runCheckNow(trigger),
-    decide: (input) => on(input?.review).decide(input),
     previewReview: async (input) => on(input?.review).previewReview(input),
     submitReview: async (input) => on(input?.review).submitReview(input),
 

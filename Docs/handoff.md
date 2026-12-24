@@ -1,17 +1,17 @@
 # Handoff: independent run
 
-Written 23 December 2026. This is the state of the independent implementation and what is left before you submit.
+Written 23 December 2026, updated 24 December. This is the state of the dashboard on `main` and what is left before you submit.
 
 ## Where it is
 
 | | |
 | --- | --- |
-| Branch | `experiment/fable-independent-run`, branched from `main` at `ed5b490` |
-| Checkout | A separate git worktree at `.claude/worktrees/fable-run` inside the project folder. Your existing dashboard, its working tree (`phase-2-read-only`) and its `data/` folder were only read, never changed |
+| Branch | `main`. It was built on `experiment/fable-independent-run`, which is kept |
+| Checkout | A separate git worktree at `.claude/worktrees/fable-run` inside the project folder. The project folder itself still has the first run's branch (`phase-2-read-only`) checked out. That branch and its `data/` folder were only read, never changed |
 | Local data | `data/` inside that worktree, ignored by git. `data/simulator/` holds the simulated CRM and the recorded decisions |
 | Assessment CRM | Read only. No create, update or delete request has been sent to it, by the app, a script or a reviewer agent |
-| Remote | Pushed to the private repository `kehinde-damascenelabs/facility-ownership-dashboard` under the same branch name, after the search described below came back clean |
-| Pull request | None opened. Nothing is merged |
+| Remote | The private repository `kehinde-damascenelabs/facility-ownership-dashboard` |
+| Pull requests | [PR 3](https://github.com/kehinde-damascenelabs/facility-ownership-dashboard/pull/3) put the dashboard on `main`. A follow-up removed what it replaced. [PR 2](https://github.com/kehinde-damascenelabs/facility-ownership-dashboard/pull/2), the first run's dashboard, is still open and is not part of `main` |
 
 ## Commits on the branch
 
@@ -94,7 +94,7 @@ The four kinds of work that used to need a second submission are now part of the
 
 **Worth knowing**
 
-- The page no longer uses `/api/decide`, which decides one item at a time. It is still there and the older tests use it.
+- The route that decided one item at a time (`/api/decide`) was removed in the cleanup after the merge. Its tests now go through a facility submission, as the page does.
 - The README screenshots now use the invented test data, because each row shows account IDs.
 
 ## Overnight pass, 24 December 2026
@@ -184,8 +184,8 @@ The two Critical findings were both about the write path: a create whose read-ba
 1. **The three judgment calls that depart from your first run.** Erie (same facility, so duplicate), Willow Creek (same facility, so rename) and Union Square (different facility, so new account). The reasoning is in the decision log. Willow Creek is the least certain.
 2. **"Needs Review" on Alliance, Coldwater and Sandusky.** Your first run added a note only. No account in the CRM uses that status today, so its effect in the real system is unknown. The tool itself does not recommend the Sandusky flag while the question about its new operator is open; I approved it as a judgment call and wrote the reason on the decision.
 3. **Whether record names stay in the repository when it becomes public.** `Docs/decision-log.md` names CRM records, and the tests keep the facility and operator names of the cases they reproduce. Neither holds a real address, phone number, person, ID or amount.
-4. **A file on `main` that is not mine.** `Docs/mockups/phase-1-dashboard.html` came in with commit `a82c24d` and contains five figures that equal real billing amounts. It is already in the pushed history of `main`. I did not change it. Before the repository goes public, decide whether those figures matter. Removing them means rewriting `main`.
-5. **Opening a pull request, and merging.** Neither is done.
+4. **Real values in the history of `main`.** The Phase 1 mockup (commit `a82c24d`) contains five figures that equal real billing amounts, and older versions of `test/changes.test.js` contain one listing's street address and phone number. Both are gone from the current files but stay in the history. Before the repository goes public, decide whether they matter. Removing them means rewriting `main`.
+5. **The first run's pull request.** [PR 2](https://github.com/kehinde-damascenelabs/facility-ownership-dashboard/pull/2) builds the same dashboard a different way and now conflicts with `main`. Close it if you no longer want it.
 
 ## Before you submit
 
