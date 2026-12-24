@@ -84,7 +84,7 @@ For an account filed under the wrong parent, the tool checks two billing fields:
 | Revenue history and an unpaid balance | Keeps the account, its parent and its billing history. Creates a new account under the right parent and sets `chow_current_account` on the old one to point to it |
 | Anything else | Changes the parent on the existing account |
 
-Lima has revenue but no unpaid balance, so its parent is corrected in place. Tiffin has both, so the old account is kept and a new one is created. If the correct account already exists, the tool links to it and creates nothing. It reads the billing fields again at the moment of writing and stops if they no longer fit.
+Lima has revenue but no unpaid balance, so its parent is corrected in place. Tiffin has both, so the old account is kept and a new one is created. If the correct account already exists, the tool links to it and creates nothing. The open review shows both figures beside the proposed change, so you can decide without opening the full comparison. The tool reads the billing fields again at the moment of writing and stops if they no longer fit.
 
 Duplicates are never merged or deleted. The extra record gets `duplicate_of_account` and the status Inactive.
 

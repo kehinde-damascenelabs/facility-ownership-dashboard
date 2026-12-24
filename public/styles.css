@@ -172,6 +172,14 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .question .compare { margin: 8px 0; }
 .question ul { margin: 2px 0 4px; padding-left: 18px; font-size: 13px; }
 .question ul.why, .question ul.notes { padding-left: 0; }
+.review > .ownership:first-child { margin-top: 4px; }
+.review > .label.evidence { margin-top: 14px; }
+.own { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.7fr) minmax(190px, .8fr); gap: 8px 22px; font-size: 13px; }
+.own + .why { margin-top: 8px; }
+.figures { display: flex; gap: 8px 22px; flex-wrap: wrap; margin: 8px 0 4px; }
+.figures dt { color: var(--muted); font-size: 12px; }
+.figures dd { margin: 0; font-size: 18px; font-weight: 650; }
+@media (max-width: 900px) { .own { grid-template-columns: 1fr; } }
 .ifs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 8px 0; padding: 4px 10px 8px; background: var(--raised); border-radius: 6px; }
 .opts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .opts.stacked { flex-direction: column; gap: 4px; margin-top: 0; }

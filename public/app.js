@@ -4,6 +4,13 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const h = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+// A recorded zero and a missing figure are different facts, so they read differently.
+const figure = (v) => (String(v ?? '').trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const dollars = (v) => {
+  const n = figure(v);
+  return n === null ? 'Not available' : `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+};
+const billingText = (a) => `Lifetime revenue ${dollars(a.lifetime_revenue)} · Outstanding balance ${dollars(a.outstanding_ar)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 // A status badge that carries an explanation can take keyboard focus, so the
@@ -43,7 +50,7 @@ const LISTING_LINK = {
 // second linked record is not called "Duplicate" until the CRM marks it as one.
 const RECORD_ROLE = {
   linked: [ACCOUNT_LINK.linked, ''],
-  'kept for billing': [ACCOUNT_LINK.linked, 'Kept for billing: it has revenue history and an unpaid balance'],
+  'kept for billing': [ACCOUNT_LINK.linked, 'Kept for billing: it has lifetime revenue and an outstanding balance'],
   duplicate: [ACCOUNT_LINK.linked, 'Possible duplicate: a second record for this listing, not yet marked'],
   'ruled out': [ACCOUNT_LINK.ruled_out, ''],
   'unconfirmed match': [ACCOUNT_LINK.unconfirmed, ''], 'relationship unverified': [ACCOUNT_LINK.unverified, ''],
@@ -670,7 +677,7 @@ function keepHtml(duplicates, draft, facility) {
       <tr><td>Phone</td>${cells((r) => h(r.account.phone || '(none)'))}</tr>
       <tr><td>Contacts</td>${cells((r) => h(r.contacts.map((c) => `${c.name} (${c.title || 'no title'})`).join('; ') || '(none)'))}</tr>
       <tr><td>CRM status</td>${cells((r) => h(r.account.status))}</tr>
-      <tr><td>Billing</td>${cells((r) => `revenue $${Number(r.account.lifetime_revenue).toLocaleString()} · unpaid $${Number(r.account.outstanding_ar).toLocaleString()}`)}</tr>
+      <tr><td>Billing</td>${cells((r) => billingText(r.account))}</tr>
       <tr><td>Why it is linked</td>${cells((r) => h(r.basis))}</tr>
     </tbody></table></div>
     ${duplicates.map((i) => `${stateNotes(i)}${evidenceList(null, i.evidence)}`).join('')}
@@ -681,21 +688,82 @@ function keepHtml(duplicates, draft, facility) {
   </div>`;
 }
 
+// The choices for one item, with what it waits for or why it failed.
+function choiceHtml(item, draft, facility) {
+  const off = !ready(draft, item);
+  const first = item.after && draft.seen.items.find((i) => i.key === item.after);
+  const chosen = off ? null : draft.choices[item.key]?.choice;
+  const pick = (value, label) => option('choose', facility, item.key, value, label, chosen === value, '', off);
+  const needs = first && (first.kind === 'duplicate' ? `Choose which record to keep first. This follows once ${first.accountName} is marked as a duplicate.` : `Choose "${updateLabel(first)}"${first.accountName ? ` on ${first.accountName}` : ''} first. This follows once that is confirmed in the CRM.`);
+  return `${item.status === 'apply_failed' ? `<div class="error">${h(item.decision.error ?? '')}</div>` : ''}<div class="opts stacked" role="radiogroup" aria-label="Choice for ${h(item.title)}">
+          ${item.action.type === 'none' ? '' : pick('update', updateLabel(item))}${pick('keep', keepLabel(item))}${item.kind === 'possible_successor' ? pick('unresolved', 'Leave unresolved') : ''}${pick('later', 'Decide later')}</div>${off ? `<div class="sub needs">${h(needs)}</div>` : ''}`;
+}
+// What the two billing figures mean for an ownership change. held is true when
+// both conditions are met, false when one is known not to be, and null when a
+// missing figure leaves it open. The rule itself is applied in findings.js.
+function billingReading(account) {
+  const revenue = figure(account?.lifetime_revenue);
+  const balance = figure(account?.outstanding_ar);
+  if (revenue > 0 && balance > 0) return { held: true, text: 'It has lifetime revenue and an outstanding balance.' };
+  const lacks = [revenue !== null && revenue <= 0 && 'lifetime revenue', balance !== null && balance <= 0 && 'outstanding balance'].filter(Boolean);
+  if (lacks.length) return { held: false, text: `It has ${revenue > 0 ? 'lifetime revenue but ' : balance > 0 ? 'an outstanding balance but ' : ''}no ${lacks.join(' and no ')}.` };
+  const missing = [revenue === null && 'lifetime revenue', balance === null && 'outstanding balance'].filter(Boolean);
+  return { held: null, text: `The ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not available, so the billing rule cannot be confirmed here. Check the CRM before choosing.` };
+}
+// An ownership change: the account's billing figures, what is proposed because
+// of them, and the choice. e is an item under review, or a settled entry of the queue.
+function ownershipHtml(e, draft, facility, settled = false) {
+  const account = draft.seen.comparison?.records.find((r) => r.account.account_id === e.accountId)?.account ?? S.accounts.find((a) => a.account_id === e.accountId);
+  const { held, text } = billingReading(account);
+  const done = settled && e.record?.applyStatus === 'applied';
+  const set = e.action?.set ?? {};
+  const type = e.action ? (e.action.type === 'chow' ? 'create' : e.action.requireBillingHold ? 'link' : set.parent_id ? 'direct' : 'other')
+    : { 'Record ownership change': 'create', 'Update parent company': 'direct' }[e.summary] ?? 'other';
+  const [from, to] = [`<b>${h(e.crmValue)}</b>`, `<b>${h(e.siteValue)}</b>`];
+  const plan = {
+    create: ['Both billing conditions are met, so the old account is kept', [
+      `The old account stays under ${from} for billing.`,
+      `A new account ${done ? 'was' : 'is'} created under ${to}.`,
+      `The old account ${done ? 'was' : 'is'} linked to the new one.`]],
+    link: ['Both billing conditions are met, so the old account is kept', [
+      `The old account stays under ${from} for billing.`,
+      `It is linked to the account that already exists under ${to}. Nothing is created.`]],
+    direct: [held === null && !settled ? 'The billing rule cannot be confirmed' : 'The two billing conditions are not both met, so the parent is corrected directly', [
+      `The parent of this account ${done ? 'was changed' : 'changes'} from ${from} to ${to}.`,
+      `It stays the same account and keeps its billing history. No account ${done ? "was" : "is"} created.`]],
+    other: ['What is proposed', [h(e.effect)]],
+  }[type];
+  // Figures are from the latest check. After a decision they may no longer be the ones it rested on.
+  const moved = settled && type !== 'other' && held !== (type !== 'direct');
+  const evidence = settled ? [] : e.evidence.filter((x) => !x.text.startsWith('Billing check:'));
+  return `<div class="question ownership">
+    <h5><span>${h(e.title)}</span> ${settled ? '' : e.status === 'open' ? badge(STANCE[e.stance]) : badge(STATUS[e.status])}</h5>
+    <div class="own">
+      <div>
+        <b class="label">CRM account</b><div>${accountTag(e.accountId, e.accountName)}</div>
+        <dl class="figures"><div><dt>Lifetime revenue</dt><dd>${dollars(account?.lifetime_revenue)}</dd></div><div><dt>Outstanding balance</dt><dd>${dollars(account?.outstanding_ar)}</dd></div></dl>
+        ${settled ? '<div class="sub">Figures from the latest check.</div>' : ''}
+      </div>
+      <div>
+        <b class="label">${settled ? (done ? 'What was done' : 'What was proposed') : 'Proposed change'}</b>
+        <b>${plan[0]}</b>
+        <div>${moved ? 'The figures have changed since this was decided.' : text}</div>
+        <ul>${plan[1].map((line) => `<li>${line}</li>`).join('')}</ul>
+      </div>
+      <div><b class="label">${settled ? 'Recorded decision' : 'Your choice'}</b>${settled ? statusCell(e) : choiceHtml(e, draft, facility)}</div>
+    </div>
+    ${settled ? '' : `${evidenceList(e.basis, evidence)}${e.caveat ? `<div class="caveat">${h(e.caveat)}</div>` : ''}${stateNotes(e)}`}
+  </div>`;
+}
 function fieldsHtml(fields, draft, facility) {
   return queueTable([['Field', 'c-field'], ['In the CRM', ''], ['On the website', ''], ['Your choice', 'c-choice']], fields.map((item) => {
-    const off = !ready(draft, item);
-    const first = item.after && draft.seen.items.find((i) => i.key === item.after);
-    const chosen = off ? null : draft.choices[item.key]?.choice;
-    const pick = (value, label) => option('choose', facility, item.key, value, label, chosen === value, '', off);
-    const needs = first && (first.kind === 'duplicate' ? `Choose which record to keep first. This follows once ${first.accountName} is marked as a duplicate.` : `Choose "${updateLabel(first)}"${first.accountName ? ` on ${first.accountName}` : ''} first. This follows once that is confirmed in the CRM.`);
     return {
       id: `why:${item.key}`, name: item.title,
       cells: [
-        `<b>${first ? '↳ ' : ''}${h(item.title)}</b><div class="sub">${item.accountId ? `on ${accountTag(item.accountId, item.accountName)}` : 'no CRM account yet'}</div>${item.status === 'open' ? badge(STANCE[item.stance]) : badge(STATUS[item.status])}`,
+        `<b>${item.after ? '↳ ' : ''}${h(item.title)}</b><div class="sub">${item.accountId ? `on ${accountTag(item.accountId, item.accountName)}` : 'no CRM account yet'}</div>${item.status === 'open' ? badge(STANCE[item.stance]) : badge(STATUS[item.status])}`,
         `${item.valueLabels[0] === 'CRM' ? '' : `<div class="sub">${h(item.valueLabels[0])}</div>`}${h(item.crmValue)}`,
         `${item.valueLabels[1] === 'Website' ? '' : `<div class="sub">${h(item.valueLabels[1])}</div>`}${h(item.siteValue)}`,
-        `${item.status === 'apply_failed' ? `<div class="error">${h(item.decision.error ?? '')}</div>` : ''}<div class="opts stacked" role="radiogroup" aria-label="Choice for ${h(item.title)}">
-          ${item.action.type === 'none' ? '' : pick('update', updateLabel(item))}${pick('keep', keepLabel(item))}${item.kind === 'possible_successor' ? pick('unresolved', 'Leave unresolved') : ''}${pick('later', 'Decide later')}</div>${off ? `<div class="sub needs">${h(needs)}</div>` : ''}`,
+        choiceHtml(item, draft, facility),
       ],
       detail: () => `<div class="why-box">${whyHtml(item)}</div>`,
     };
@@ -733,13 +801,22 @@ function reviewHtml(facility) {
   const required = noteNeeded(draft, steps);
   const changes = steps.filter((s) => s.choice === 'update').length;
   const asks = matches.length || duplicates.length || fields.length;
+  // An ownership change has its own block, with the billing figures it rests on.
+  // It comes first unless an earlier answer decides which record it is about.
+  const owns = (i) => i.kind === 'parent';
+  const others = fields.filter((i) => !owns(i));
+  const all = recommended.length > 1 ? ` <button class="btn small" data-act="select-recommended" data-facility="${h(facility)}" type="button">Select the ${recommended.length} recommended${recommended.some(owns) ? ", ownership included" : ""}</button>` : '';
+  const ownership = [...fields.filter(owns).map((i) => ownershipHtml(i, draft, facility)), ...settled.filter(owns).map((e) => ownershipHtml(e, draft, facility, true))].join('');
+  const leads = !matches.length && !duplicates.length;
 
   return `${facilityBar(facility)}<div class="review">
-    ${comparison && comparison.records.length ? `<b class="label">Evidence: the website listing beside each CRM record</b>${comparisonTable(comparison, null)}` : ''}
+    ${leads ? ownership : ''}
+    ${comparison && comparison.records.length ? `<b class="label evidence">Evidence: the website listing beside each CRM record</b>${comparisonTable(comparison, null)}` : ''}
     ${draft.notice ? `<div class="notice">${h(draft.notice)}</div>` : ''}
     ${matches.map((i) => matchHtml(i, draft, facility)).join('')}
     ${duplicates.length ? keepHtml(duplicates, draft, facility) : ''}
-    ${fields.length ? `<div class="question"><h5>What should happen to each field?${recommended.length > 1 ? ` <button class="btn small" data-act="select-recommended" data-facility="${h(facility)}" type="button">Select the ${recommended.length} recommended</button>` : ''}</h5>${fieldsHtml(fields, draft, facility)}</div>` : ''}
+    ${leads ? '' : ownership}
+    ${others.length ? `<div class="question"><h5>What should happen to each ${ownership ? 'other ' : ''}field?${all}</h5>${fieldsHtml(others, draft, facility)}</div>` : all}
     ${later.length ? `<div class="question"><h5>Waiting on something else</h5><ul class="why">${later.map((i) => `<li class="info"><b>${h(i.title)}</b> ${h(personOf(i))} <span class="sub">${h(i.waitingOn ?? `Follows from "${draft.seen.items.find((x) => x.key === i.after).change.summary}", which is already decided. Change that choice to include this.`)}</span></li>`).join('')}</ul></div>` : ''}
     ${settled.length ? `<div class="question"><h5>Already decided for this facility</h5>${queueTable([['Finding', ''], ['Decision', 'c-status'], ['Note', 'c-reason']], settled.map((e) => ({ id: e.id, name: e.title, cells: [`${h(e.title)}<div class="sub">${accountTag(e.accountId, e.accountName)}</div>`, statusCell(e), reasonCell(e)], detail: () => detailOf(e) })), 'inner')}</div>` : ''}
     ${asks ? `<div class="question submit">
@@ -863,10 +940,11 @@ function facilityBar(key) {
   const listing = S.listings.find((l) => l.id === key);
   const account = key.startsWith('account:') ? S.accounts.find((a) => a.account_id === key.slice(8)) : null;
   if (!listing && !account) return '';
+  const records = listing ? S.comparisons[key]?.records.length ?? 0 : 0;
   return `<div class="facility-bar">
     ${listing ? badge(LISTING_LINK[listing.link]) : badge(ACCOUNT_LINK[account.link])}
     <span class="spacer"></span>
-    <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">Open the comparison panel</button>
+    <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">${records > 1 ? `Compare ${records} CRM records` : 'Compare'}</button>
   </div>`;
 }
 
@@ -988,7 +1066,7 @@ function queueTab() {
 // ---------- side-by-side comparison ----------
 
 function recordFacts(a, contacts) {
-  return `<small>${h(a.account_id)} · ${h(a.status)} · revenue $${Number(a.lifetime_revenue).toLocaleString()} · unpaid $${Number(a.outstanding_ar).toLocaleString()}${a.chow_current_account ? ` · chow_current_account ${h(a.chow_current_account)}` : ''}${a.duplicate_of_account ? ` · duplicate_of_account ${h(a.duplicate_of_account)}` : ''}${a.note ? ` · note: ${h(a.note)}` : ''}${contacts ? ` · ${plural(contacts.length, 'contact')}` : ''}</small>`;
+  return `<small>${h(a.account_id)} · ${h(a.status)} · ${billingText(a)}${a.chow_current_account ? ` · chow_current_account ${h(a.chow_current_account)}` : ''}${a.duplicate_of_account ? ` · duplicate_of_account ${h(a.duplicate_of_account)}` : ''}${a.note ? ` · note: ${h(a.note)}` : ''}${contacts ? ` · ${plural(contacts.length, 'contact')}` : ''}</small>`;
 }
 
 // The listing beside each CRM record that has something in common with it.
