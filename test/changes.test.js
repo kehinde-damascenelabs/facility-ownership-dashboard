@@ -22,9 +22,9 @@ test('a value that was not recorded is left empty rather than guessed, and accou
 });
 
 test('a moved contact names both accounts, and an ownership change names the new one', () => {
-  const moved = describe({ crmValue: 'Tricia (Admissions Director)', action: { type: 'move_contact', fromAccountId: 'A2', toAccountId: 'A1' } });
-  assert.deepEqual(moved.changes, [{ field: 'Contact Tricia (Admissions Director)', before: 'On Bellhaven of Owosso (A2)', after: 'On Bellhaven of Owosso (A1)' }]);
-  const account = { name: 'Bellhaven of Tiffin', parent_id: 'P2', billing_street: '45 St Lawrence Dr', billing_city: 'Tiffin', billing_state: 'OH', billing_zip: '44883', care_type: 'Skilled Nursing', phone: '(260) 589-2589', status: 'Active' };
+  const moved = describe({ crmValue: 'Ollie Extra (Admissions Director)', action: { type: 'move_contact', fromAccountId: 'A2', toAccountId: 'A1' } });
+  assert.deepEqual(moved.changes, [{ field: 'Contact Ollie Extra (Admissions Director)', before: 'On Bellhaven of Owosso (A2)', after: 'On Bellhaven of Owosso (A1)' }]);
+  const account = { name: 'Bellhaven of Tiffin', parent_id: 'P2', billing_street: '50 St Agnes Dr', billing_city: 'Tiffin', billing_state: 'OH', billing_zip: '44005', care_type: 'Skilled Nursing', phone: '(555) 010-0005', status: 'Active' };
   const chow = describe({ action: { type: 'chow', oldAccountId: 'OLD', account } }, [{ type: 'account', id: 'NEW' }]);
   assert.equal(chow.summary, 'Record ownership change');
   assert.equal(chow.changes[1].after, 'Bellhaven of Tiffin (NEW)');
