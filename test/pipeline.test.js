@@ -409,3 +409,25 @@ test('a record that already stands for one community cannot be approved as a sec
   await decide(app, key, 'reject', 'A separate building with its own licence.');
   assert.equal(find(app.getState(), 'create_account|bellhaven-annex').status, 'open');
 });
+
+// ---- the two kinds of candidate record ----
+
+test('the dashboard state counts unconfirmed matches and unverified relationships separately, and an answer already given still stands', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  const key = 'possible_match|bellhaven-of-port-clinton|A-PC-OLD';
+  await decide(app, key, 'unresolved', 'Waiting for the account owner.');
+  const state = app.getState();
+  // Port Clinton has its confirmed account, so the Harborview record is "relationship unverified".
+  assert.deepEqual(state.accounts.filter((a) => a.link === 'unverified').map((a) => a.account_id), ['A-PC-OLD']);
+  // Union Square has no confirmed account, so its one candidate is an "unconfirmed match".
+  assert.deepEqual(state.accounts.filter((a) => a.link === 'unconfirmed').map((a) => a.account_id), ['A-UNION']);
+  assert.equal(state.counts.accountsUnverified, 1);
+  assert.equal(state.counts.accountsUnconfirmed, 1);
+  assert.equal(state.counts.listingsUnconfirmed, 1);
+  assert.equal(state.comparisons['bellhaven-of-port-clinton'].records.find((r) => r.account.account_id === 'A-PC-OLD').match.reason, 'Shares address with linked facility');
+  // The label is display only. The decision is where it was, and nothing was sent.
+  assert.equal(find(state, key).status, 'unresolved');
+  assert.deepEqual(writes(sim), []);
+});

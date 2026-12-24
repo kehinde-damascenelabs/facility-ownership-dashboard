@@ -44,7 +44,7 @@ test('Port Clinton: the address-only record is a question, with no inactivation 
   const question = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
   assert.equal(question.action.type, 'confirm_identity', 'approving it changes nothing in the CRM');
   assert.ok(!ev.items.some((i) => i.kind === 'duplicate' && i.accountId === 'A-PC-OLD'));
-  assert.equal(ev.accounts.find((x) => x.account_id === 'A-PC-OLD').link, 'possible');
+  assert.equal(ev.accounts.find((x) => x.account_id === 'A-PC-OLD').link, 'unverified');
   // The proven record's own phone difference does not wait for that question.
   assert.equal(get(ev, 'phone|A-PC').stance, 'change');
 });
@@ -197,7 +197,7 @@ test('a same-address record already under the operator is described as such, wit
   const item = get(ev, 'possible_match|bellhaven-willow-creek|A-SUNNY');
   assert.equal(item.stance, 'none');
   assert.ok(item.evidence.some((e) => /only record under that parent at this address/.test(e.text)));
-  assert.equal(ev.accounts.find((x) => x.account_id === 'A-SUNNY').link, 'possible');
+  assert.equal(ev.accounts.find((x) => x.account_id === 'A-SUNNY').link, 'unconfirmed');
   assert.ok(!ev.items.some((i) => i.key === 'create_account|bellhaven-willow-creek'), 'no new account while the question is open');
 });
 
@@ -213,7 +213,7 @@ test('the same name in the same city at another address is a question, and no ac
   assert.equal(question.title, 'Record with the same name in this city');
   assert.ok(tones(question).some((line) => /^agree: Name matches/.test(line)));
   assert.ok(tones(question).some((line) => /^differ: Street address differs: the CRM has PO Box 7, the website has 70 Clinic Dr\. Same city and ZIP\./.test(line)));
-  assert.equal(open.listings.find((l) => l.id === 'bellhaven-of-batavia').link, 'possible');
+  assert.equal(open.listings.find((l) => l.id === 'bellhaven-of-batavia').link, 'unconfirmed');
 
   // Ruled out: the create proposal says so instead of claiming nothing matched.
   const ruledOut = run(add, new Map([['bellhaven-of-batavia|A-BAT-OLD', { ruling: 'different', reason: 'A billing office, not the facility.' }]]));
@@ -385,7 +385,7 @@ test('a record that already stands for one community cannot be confirmed as a se
   const forced = run((d) => { d.listings.push(annex); }, new Map([['bellhaven-annex|A-MAPLE', { ruling: 'same', reason: 'Looks the same to me.' }]]));
   assert.equal(forced.accounts.find((a) => a.account_id === 'A-MAPLE').listingId, 'bellhaven-of-maplewood');
   assert.equal(get(forced, key).action.type, 'none');
-  assert.equal(forced.listings.find((l) => l.id === 'bellhaven-annex').link, 'possible', 'the listing is never shown as settled without an account');
+  assert.equal(forced.listings.find((l) => l.id === 'bellhaven-annex').link, 'unconfirmed', 'the listing is never shown as settled without an account');
   assert.deepEqual(keys(forced, 'bellhaven-of-maplewood'), []);
 
   // Ruling it out is the way forward: then the annex gets its own account.
@@ -464,4 +464,87 @@ test('a question is titled by what actually matches', () => {
   const question = get(ev, 'possible_match|bellhaven-of-batavia|A-BAT-FAR');
   assert.equal(question.title, 'Record with the published phone number');
   assert.ok(!tones(question).some((line) => /only record under that parent at this address/.test(line)));
+});
+
+// ---- the two kinds of candidate record ----
+
+const account = (ev, id) => ev.accounts.find((a) => a.account_id === id);
+const record = (ev, listingId, id) => ev.comparisons[listingId].records.find((r) => r.account.account_id === id);
+
+test('a record that shares details with a listing that already has its confirmed account is "relationship unverified"', () => {
+  const ev = run();
+  // Port Clinton has its confirmed account (A-PC). A-PC-OLD only shares the address.
+  const extra = account(ev, 'A-PC-OLD');
+  assert.equal(extra.link, 'unverified');
+  assert.equal(extra.role, 'relationship unverified');
+  assert.equal(extra.listingId, 'bellhaven-of-port-clinton');
+  assert.equal(extra.match.reason, 'Shares address with linked facility');
+  assert.equal(extra.match.explanation, "This listing already has a confirmed CRM account. This record shares details with it, but we don't know whether it represents the same facility.");
+  assert.equal(extra.match.linkedAccountId, 'A-PC');
+  assert.equal(account(ev, 'A-PC').link, 'linked', 'the confirmed account is still linked');
+  assert.equal(ev.listings.find((l) => l.id === 'bellhaven-of-port-clinton').link, 'linked');
+  // The comparison view says the same thing about the same record.
+  const shown = record(ev, 'bellhaven-of-port-clinton', 'A-PC-OLD');
+  assert.equal(shown.role, 'relationship unverified');
+  assert.deepEqual(shown.match, extra.match);
+  assert.equal(record(ev, 'bellhaven-of-port-clinton', 'A-PC').match, undefined);
+  assert.ok(!/duplicate|same facility\b(?! )/i.test(extra.match.reason), 'the reason does not claim it is the same facility');
+});
+
+test('a candidate for a listing with no confirmed account is an "unconfirmed match", and so is every other candidate for it', () => {
+  const ev = run((d) => {
+    d.listings.push({ id: 'bellhaven-of-kettle', name: 'Bellhaven of Kettle', street: '5 Forge Rd', city: 'Kettle', state: 'OH', zip: '44020', care: ['Assisted Living'], administrator: 'Kit New', phone: '(555) 010-0020' });
+    const base = d.accounts.find((a) => a.account_id === 'A-OTHER');
+    // Three records, each with one thing in common with the listing and nothing more.
+    d.accounts.push({ ...base, account_id: 'A-KET-1', name: 'Forge Road Care', billing_street: '5 Forge Road', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0021' });
+    d.accounts.push({ ...base, account_id: 'A-KET-2', name: 'Kettle Senior Home', billing_street: '5 Forge Rd', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0022', parent_id: 'P-BELL' });
+    d.accounts.push({ ...base, account_id: 'A-KET-3', name: 'Lakeside Home', billing_street: '9 Other Way', billing_city: 'Dayton', billing_zip: '45400', phone: '(555) 010-0020' });
+  });
+  assert.equal(ev.listings.find((l) => l.id === 'bellhaven-of-kettle').link, 'unconfirmed');
+  for (const id of ['A-KET-1', 'A-KET-2', 'A-KET-3']) {
+    const a = account(ev, id);
+    assert.equal(a.link, 'unconfirmed', id);
+    assert.equal(a.role, 'unconfirmed match');
+    assert.equal(a.match.explanation, "Some details match this website listing, but we haven't confirmed which CRM account represents the facility.");
+    assert.equal(a.match.linkedAccountId, null, 'no account is confirmed for the listing');
+    assert.deepEqual(record(ev, 'bellhaven-of-kettle', id).match, a.match);
+  }
+  // Each record carries its own reason.
+  assert.equal(account(ev, 'A-KET-1').match.reason, 'Shares address with the website listing');
+  assert.equal(account(ev, 'A-KET-3').match.reason, 'Shares phone with the website listing');
+});
+
+test('a similar name alone is given as the reason, and confirming one candidate turns the others into "relationship unverified"', () => {
+  const similar = account(run(), 'A-UNION');
+  assert.equal(similar.link, 'unconfirmed');
+  assert.equal(similar.match.reason, 'Has a similar name to the website listing, in the same city');
+
+  const two = (identity) => run((d) => {
+    d.listings.push({ id: 'bellhaven-of-kettle', name: 'Bellhaven of Kettle', street: '5 Forge Rd', city: 'Kettle', state: 'OH', zip: '44020', care: ['Assisted Living'], administrator: 'Kit New', phone: '(555) 010-0020' });
+    const base = d.accounts.find((a) => a.account_id === 'A-OTHER');
+    d.accounts.push({ ...base, account_id: 'A-KET-1', name: 'Forge Road Care', billing_street: '5 Forge Road', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0021' });
+    d.accounts.push({ ...base, account_id: 'A-KET-2', name: 'Kettle Senior Home', billing_street: '5 Forge Rd', billing_city: 'Kettle', billing_zip: '44020', phone: '(555) 030-0022' });
+  }, identity);
+  const before = two();
+  const after = two(new Map([['bellhaven-of-kettle|A-KET-1', { ruling: 'same', reason: 'Confirmed by phone.' }]]));
+  assert.equal(account(after, 'A-KET-1').link, 'linked');
+  assert.equal(account(after, 'A-KET-2').link, 'unverified');
+  assert.equal(account(after, 'A-KET-2').match.reason, 'Shares address with linked facility');
+  assert.equal(account(after, 'A-KET-2').match.linkedAccountId, 'A-KET-1');
+  // The label is display only: the question itself, and so any saved answer to it, is unchanged.
+  const key = 'possible_match|bellhaven-of-kettle|A-KET-2';
+  assert.equal(get(before, key).identityFingerprint, get(after, key).identityFingerprint);
+});
+
+test('a record that is a candidate for two listings is shown under the one that has no confirmed account', () => {
+  const ev = run((d) => {
+    // A second community at the Port Clinton address, with no account of its own.
+    d.listings.push({ id: 'bellhaven-harbor-house', name: 'Bellhaven Harbor House', street: '40 Heron Point Dr', city: 'Port Clinton', state: 'OH', zip: '44004', care: ['Assisted Living'], administrator: 'Hal Other', phone: '(555) 010-0098' });
+  });
+  const shared = account(ev, 'A-PC-OLD');
+  assert.equal(shared.link, 'unconfirmed');
+  assert.equal(shared.listingId, 'bellhaven-harbor-house');
+  // In each listing's own comparison it is described from that listing's side.
+  assert.equal(record(ev, 'bellhaven-harbor-house', 'A-PC-OLD').role, 'unconfirmed match');
+  assert.equal(record(ev, 'bellhaven-of-port-clinton', 'A-PC-OLD').role, 'relationship unverified');
 });

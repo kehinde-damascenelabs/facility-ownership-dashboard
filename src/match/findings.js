@@ -166,7 +166,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   const accountInfo = new Map();
   const listingInfo = [];
   const comparisons = {};
-  const LINK_RANK = { linked: 3, possible: 2, ruled_out: 1 };
+  // When a record is a candidate for two listings, the one with no confirmed
+  // account yet is the one it is shown under.
+  const LINK_RANK = { linked: 4, unconfirmed: 3, unverified: 2, ruled_out: 1 };
   const note = (accountId, info) => {
     const current = accountInfo.get(accountId);
     if (!current || LINK_RANK[info.link] > LINK_RANK[current.link]) accountInfo.set(accountId, info);
@@ -194,6 +196,32 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     if (r.sig.phone) parts.push('phone');
     if (r.sig.administrator) parts.push('administrator');
     return `shares the ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]}`;
+  };
+
+  // A candidate record is one of two things, told apart by whether its
+  // listing already has a confirmed CRM account:
+  //   unconfirmed  nothing is confirmed for the listing yet, and this record
+  //                is one of the accounts that might be it
+  //   unverified   the listing has its confirmed account, and this is another
+  //                record that shares details with it
+  // Neither says the record is the same facility. One address can be used by
+  // more than one facility, so the wording leaves that open.
+  const MATCH = {
+    unconfirmed: { role: 'unconfirmed match', explanation: "Some details match this website listing, but we haven't confirmed which CRM account represents the facility." },
+    unverified: { role: 'relationship unverified', explanation: "This listing already has a confirmed CRM account. This record shares details with it, but we don't know whether it represents the same facility." },
+  };
+  const inWords = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]);
+  // anchor: the listing's confirmed account, if it has one.
+  const matchStatus = (r, anchor) => {
+    const kind = anchor ? 'unverified' : 'unconfirmed';
+    const shared = ['address', 'name', 'phone', 'administrator'].filter((k) => r.sig[k]);
+    const whom = anchor ? 'linked facility' : 'the website listing';
+    return {
+      kind, ...MATCH[kind], shared,
+      // The record's own reason, for example "Shares address with linked facility".
+      reason: shared.length ? `Shares ${inWords(shared)} with ${whom}` : `Has a similar name to ${whom}, in the same city`,
+      linkedAccountId: anchor?.a.account_id ?? null, linkedAccountName: anchor?.a.name ?? null,
+    };
   };
 
   // Step 1. The evidence between every listing and every account in use.
@@ -279,6 +307,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     const others = linked.filter((r) => !held.includes(r)).sort(rank);
     const primary = others[0] ?? null;
     const extras = others.slice(1);
+    // The listing's confirmed account, if it has one.
+    const anchor = primary ?? held[0] ?? null;
     const basisOf = (r) => (r.confirmed
       ? `Confirmed as this community by the reviewer: ${r.confirmed.reason}`
       : `${describeBasis(r.sig, { nameWritten: r.sig.name && !sameText(listing.name, r.a.name) })}.`);
@@ -288,13 +318,17 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
 
     comparisons[listing.id] = {
       listing,
-      records: [...linked, ...candidates.filter((r) => r.strength !== 'linked')].map((r) => ({
-        account: r.a,
-        contacts: contactsOf(r.a.account_id),
-        role: held.includes(r) ? 'kept for billing' : r === primary ? 'linked' : extras.includes(r) ? 'duplicate' : r.strength === 'ruled_out' ? 'ruled out' : 'possible match',
-        basis: r.strength === 'linked' ? basisOf(r) : candidateBasis(r),
-        fields: compareFields(listing, r.a, contactsOf(r.a.account_id), operator, operatorParentId),
-      })),
+      records: [...linked, ...candidates.filter((r) => r.strength !== 'linked')].map((r) => {
+        const match = r.strength === 'candidate' ? matchStatus(r, anchor) : null;
+        return {
+          account: r.a,
+          contacts: contactsOf(r.a.account_id),
+          role: held.includes(r) ? 'kept for billing' : r === primary ? 'linked' : extras.includes(r) ? 'duplicate' : r.strength === 'ruled_out' ? 'ruled out' : match.role,
+          ...(match ? { match } : {}),
+          basis: r.strength === 'linked' ? basisOf(r) : candidateBasis(r),
+          fields: compareFields(listing, r.a, contactsOf(r.a.account_id), operator, operatorParentId),
+        };
+      }),
     };
 
     // 1. Differences on the linked account, one item per field.
@@ -522,13 +556,15 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     // 4. Candidates: the reviewer is asked, nothing is proposed for the CRM.
     for (const r of candidates) {
       const a = r.a;
-      if (r.strength === 'candidate') note(a.account_id, { link: 'possible', role: 'possible match', listingId: listing.id, listingName: listing.name });
+      if (r.strength === 'candidate') {
+        const match = matchStatus(r, anchor);
+        note(a.account_id, { link: match.kind, role: match.role, listingId: listing.id, listingName: listing.name, match });
+      }
       if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name, shared: sharedWith(r), ruledOutReason: r.ruledOut.reason });
       const people = contactsOf(a.account_id);
       // A sentence about the record's current parent is only context when that parent is another operator.
       const mention = a.parent_id === operatorParentId ? null : operatorMention(a, siteContext);
       const careAgrees = listing.care.some((offering) => operator.careTypeMap[offering] === a.care_type);
-      const anchor = primary ?? held[0] ?? null;
       // "Harborview Shores of Erie" and "Bellhaven Shores of Erie" are the same
       // name once each operator's own name is set aside. Shown as evidence for
       // the reviewer; it does not link the record by itself.
@@ -646,7 +682,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
 
     listingInfo.push({
       listingId: listing.id,
-      link: linked.length ? 'linked' : openCandidates.length ? 'possible' : 'missing',
+      link: linked.length ? 'linked' : openCandidates.length ? 'unconfirmed' : 'missing',
       accountIds: [...linked, ...openCandidates].map((r) => r.a.account_id),
       accountNames: [...linked, ...openCandidates].map((r) => r.a.name),
       differences: primary ? differences : null,

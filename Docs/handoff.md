@@ -65,7 +65,7 @@ Two things to know about how these were recorded:
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`npm test`) | 138 tests, 138 pass, 0 fail |
+| Automated tests (`npm test`) | 143 tests, 143 pass, 0 fail |
 | The same tests on an exported copy of each commit | All pass on every commit listed above |
 | Real data, before and after the review fixes | The list of 59 items is identical except for two intended changes from the first review: Sandusky's flag became a judgment item, and the other operator's Sandusky record is labelled "possible new operator" |
 | Named cases, through the dashboard in a browser | Lima rerun, Goshen phone-only item, Port Clinton unresolved with no CRM change, Tiffin and Marietta keep-and-create, Owosso duplicate and contact move, Union Square rule-out then create: all behaved as intended |

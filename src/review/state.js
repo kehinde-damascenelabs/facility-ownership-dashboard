@@ -136,7 +136,7 @@ function countItems(items, evaluation, perFacility, facilityState) {
   const linked = evaluation.accounts.filter((a) => a.link === 'linked');
   c.listings = evaluation.listings.length;
   c.listingsLinked = evaluation.listings.filter((l) => l.link === 'linked').length;
-  c.listingsPossible = evaluation.listings.filter((l) => l.link === 'possible').length;
+  c.listingsUnconfirmed = evaluation.listings.filter((l) => l.link === 'unconfirmed').length;
   c.listingsMissing = evaluation.listings.filter((l) => l.link === 'missing').length;
   c.listingsAllAgree = evaluation.listings.filter((l) => l.link === 'linked' && l.differences === 0 && l.accountIds.length === 1).length;
   c.facilityAccounts = evaluation.accounts.length;
@@ -144,6 +144,7 @@ function countItems(items, evaluation, perFacility, facilityState) {
   c.accountsLinked = linked.length;
   c.accountsUnderOperator = evaluation.accounts.filter((a) => a.underOperator).length;
   c.accountsNotListed = evaluation.accounts.filter((a) => a.link === 'not_listed').length;
-  c.accountsPossible = evaluation.accounts.filter((a) => a.link === 'possible').length;
+  c.accountsUnconfirmed = evaluation.accounts.filter((a) => a.link === 'unconfirmed').length;
+  c.accountsUnverified = evaluation.accounts.filter((a) => a.link === 'unverified').length;
   return c;
 }

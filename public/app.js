@@ -8,11 +8,16 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 const badge = ([label, tone]) => `<span class="badge ${tone}">${h(label)}</span>`;
 
+// Two labels for a record that shares details with a listing without being
+// proven to be it. Which one depends on whether that listing already has a
+// confirmed CRM account. Neither says the record is the same facility.
 const ACCOUNT_LINK = {
-  linked: ['Linked to a listing', 'ok'], possible: ['Possible match', 'warn'], not_listed: ['Not on website', 'bad'],
+  linked: ['Linked to a listing', 'ok'], unconfirmed: ['Unconfirmed match', 'warn'], unverified: ['Relationship unverified', 'warn'], not_listed: ['Not on website', 'bad'],
   successor: ['Possible new operator', 'warn'], superseded: ['Superseded', 'muted'], ruled_out: ['Ruled out by reviewer', 'muted'], unrelated: ['Not related', 'muted'],
 };
-const LISTING_LINK = { linked: ['Linked to an account', 'ok'], possible: ['Possible match', 'warn'], missing: ['Missing from CRM', 'bad'] };
+const LISTING_LINK = { linked: ['Linked to an account', 'ok'], unconfirmed: ['Unconfirmed match', 'warn'], missing: ['Missing from CRM', 'bad'] };
+// How a record is labelled inside a listing's comparison. The same words as the Website link column.
+const RECORD_ROLE = { linked: ACCOUNT_LINK.linked, 'unconfirmed match': ACCOUNT_LINK.unconfirmed, 'relationship unverified': ACCOUNT_LINK.unverified };
 const REVIEW = {
   needs_decision: ['Needs decision', 'warn'], unresolved: ['Unresolved', 'info'], waiting: ['Waiting', 'muted'],
   reconciled: ['Reconciled', 'ok'], no_items: ['Nothing to review', 'muted'],
@@ -164,18 +169,18 @@ function accountsTab() {
     { key: 'parent', label: 'Parent in CRM', filter: true, text: (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)' },
     { key: 'state', label: 'State', filter: true, text: (a) => a.billing_state || '—' },
     { key: 'status', label: 'CRM status', filter: true, text: (a) => a.status },
-    { key: 'link', label: 'Website link', filter: true, text: (a) => ACCOUNT_LINK[a.link][0], html: (a) => badge(ACCOUNT_LINK[a.link]) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">→ ${h(a.pointsToName)}</div>` : '') },
+    { key: 'link', label: 'Website link', filter: true, text: (a) => ACCOUNT_LINK[a.link][0], html: (a) => badge(ACCOUNT_LINK[a.link]) + (a.listingName ? `<div class="sub">${h(a.listingName)}</div>` : a.pointsToName ? `<div class="sub">→ ${h(a.pointsToName)}</div>` : '') + (a.match ? `<div class="sub">${h(a.match.reason)}</div>` : '') },
     { key: 'agreement', label: 'Field agreement', filter: true, text: agreementOfAccount, html: (a) => badge([agreementOfAccount(a), toneOfAgreement(agreementOfAccount(a))]) },
     { key: 'review', label: 'Review', filter: true, text: (a) => reviewOf(a, a.link !== 'unrelated')[0], html: (a) => badge(reviewOf(a, a.link !== 'unrelated')) },
     { key: 'billing', label: 'Billing', filter: true, text: (a) => (a.billingHold ? 'Revenue + unpaid balance' : '—') },
     { key: 'go', label: '', text: () => '', html: () => '<span class="btn small">Compare</span>' },
   ];
-  const order = { linked: 0, possible: 1, not_listed: 2, successor: 3, superseded: 4, ruled_out: 5, unrelated: 6 };
+  const order = { linked: 0, unconfirmed: 1, unverified: 2, not_listed: 3, successor: 4, superseded: 5, ruled_out: 6, unrelated: 7 };
   const rows = [...S.accounts].sort((a, b) => order[a.link] - order[b.link] || a.name.localeCompare(b.name));
   const c = S.counts;
   return renderTable({
     id: 'accounts', columns, rows, rowId: (a) => a.account_id,
-    lede: `Every facility account in the CRM (${c.facilityAccounts}; the ${c.parentAccounts} parent-company accounts are left out). <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked, ${c.accountsPossible} are possible matches and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing.`,
+    lede: `Every facility account in the CRM (${c.facilityAccounts}; the ${c.parentAccounts} parent-company accounts are left out). <b>Linked</b> means the record is proven to be a community on ${h(S.operator.name)}'s website. It does not mean the record is right: <b>Field agreement</b> says whether its name, parent, address, phone, administrator and care type match the website. ${c.accountsLinked} are linked and ${c.accountsNotListed} sit under ${h(S.operator.name)} without a listing. <b>Unconfirmed match</b> (${c.accountsUnconfirmed}) means some details match a listing that has no confirmed account yet. <b>Relationship unverified</b> (${c.accountsUnverified}) means the record shares details with a listing that already has its confirmed account. Neither says it is the same facility: one address can be used by more than one.`,
   });
 }
 
@@ -196,7 +201,7 @@ function listingsTab() {
   const c = S.counts;
   return renderTable({
     id: 'listings', columns, rows: S.listings, rowId: (l) => l.id,
-    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees and no other record is in question. Possible matches only: ${c.listingsPossible}. No account: ${c.listingsMissing}.`,
+    lede: `Every community read from ${h(S.operator.name)}'s website (${c.listings}). ${c.listingsLinked} are linked to a CRM account, and for ${c.listingsAllAgree} of those every compared field agrees and no other record is in question. Unconfirmed match, where some records share details and none is confirmed: ${c.listingsUnconfirmed}. No account: ${c.listingsMissing}.`,
   });
 }
 
@@ -375,13 +380,23 @@ function drawerHtml() {
     const fields = ['name', 'parent', 'address', 'phone', 'administrator', 'care'];
     const labels = { name: 'Name', parent: 'Parent company', address: 'Address', phone: 'Phone', administrator: 'Administrator', care: 'Care type' };
     const site = { name: listing.name, parent: S.operator.name, address: `${listing.street}, ${listing.city}, ${listing.state} ${listing.zip}`, phone: listing.phone || '(not published)', administrator: listing.administrator || '(not published)', care: listing.care.join('; ') };
-    const head = `<tr><th>Field</th><th>Website<small>${h(listing.foundOn)} · ${h(listing.path)}</small></th>${records.map((r) => `<th>${h(r.account.name)} ${badge([r.role, r.role === 'linked' ? 'ok' : r.role === 'possible match' ? 'warn' : 'muted'])}${recordFacts(r.account, r.contacts)}</th>`).join('')}</tr>`;
+    const opened = kind === 'accounts' ? id : null;
+    const head = `<tr><th>Field</th><th>Website<small>${h(listing.foundOn)} · ${h(listing.path)}</small></th>${records.map((r) => `<th${r.account.account_id === opened ? ' class="opened"' : ''}>${h(r.account.name)} ${badge(RECORD_ROLE[r.role] ?? [r.role, 'muted'])}${r.match ? `<small class="reason">${h(r.match.reason)}</small>` : ''}${recordFacts(r.account, r.contacts)}</th>`).join('')}</tr>`;
+    // Why each flagged record is flagged: the label, what it means, and the record's own reason.
+    const flagged = ['unconfirmed', 'unverified'].map((status) => {
+      const list = records.filter((r) => r.match?.kind === status).sort((a, b) => (b.account.account_id === opened) - (a.account.account_id === opened));
+      if (!list.length) return '';
+      const linkedTo = list[0].match.linkedAccountName;
+      return `<div class="flagged">${badge(ACCOUNT_LINK[status])} ${h(list[0].match.explanation)}${linkedTo ? ` <span class="sub">Confirmed account: ${h(linkedTo)}.</span>` : ''}
+        <ul>${list.map((r) => `<li><b>${h(r.account.name)}</b>${r.account.account_id === opened ? ' <span class="sub">(the record you opened)</span>' : ''}: <b>${h(r.match.reason)}</b></li>`).join('')}</ul></div>`;
+    }).join('');
     const body = fields.map((f) => `<tr><td>${labels[f]}</td><td>${h(site[f])}</td>${records.map((r) => {
       const cell = r.fields.find((x) => x.field === f);
       return `<td class="${cell.result}">${h(cell.crm)}<small>${h(RESULT[cell.result])}${cell.note ? `. ${h(cell.note)}` : ''}</small></td>`;
     }).join('')}</tr>`).join('');
     const basis = `<tr><td>Why it is here</td><td class="sub">The website is the reference for what the operator publishes.</td>${records.map((r) => `<td>${h(r.basis)}</td>`).join('')}</tr>`;
     return `${close}<h2>${h(listing.name)}</h2><div class="sub">${h(site.address)} · ${badge(LISTING_LINK[S.listings.find((l) => l.id === listingId).link])}</div>
+      ${flagged}
       ${records.length ? `<div class="compare"><table><thead>${head}</thead><tbody>${body}${basis}</tbody></table></div>${legend}` : '<p class="empty">Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.</p>'}
       ${items(listingId)}`;
   }
