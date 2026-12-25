@@ -66,7 +66,7 @@ test('a launch opens the saved review; a reset opens a rehearsal from before any
   const { reviews, pristine, originalPhone } = await decidedReview(t);
   const saved = reviews.getState();
   assert.deepEqual(saved.review, { id: 'saved', rehearsal: false, canReset: true });
-  assert.equal(saved.history.length, 4);
+  assert.equal(saved.history.length, 5);
   assert.notEqual(goshen(saved), originalPhone);
 
   await reviews.reset();
@@ -90,9 +90,9 @@ test('what is decided in a rehearsal stays there, and returning brings back the 
   const create = await decide(reviews, CREATE, 'approve');
   assert.equal(create.apply.status, 'applied');
   assert.match(create.apply.steps.join(' '), /Creating account/);
-  assert.equal(reviews.getState().history.length, 3);
+  assert.equal(reviews.getState().history.length, 4);
   assert.notEqual(goshen(reviews.getState()), originalPhone);
-  assert.equal(app.store.decisions('bellhaven').length, 4, 'the saved decisions are untouched');
+  assert.equal(app.store.decisions('bellhaven').length, 5, 'the saved decisions are untouched');
   assert.equal(fs.readFileSync(files.config.simStorePath, 'utf8'), crmBefore, 'and so is the saved CRM file');
 
   await reviews.reset();
@@ -127,7 +127,7 @@ test('a page drawn for one review cannot record in another', async (t) => {
   assert.throws(() => reviews.runCheckNow('manual', 'saved'), { status: 409 });
   await reviews.returnToSaved();
   await assert.rejects(async () => reviews.submitReview({ ...input, review: rehearsalId }), { status: 409 });
-  assert.equal(reviews.getState().history.length, 4);
+  assert.equal(reviews.getState().history.length, 5);
 });
 
 test('reset and return work over HTTP, and only from the dashboard page', async (t) => {
@@ -145,7 +145,7 @@ test('reset and return work over HTTP, and only from the dashboard page', async 
   assert.equal(reset.state.history.length, 0);
   const returned = await (await post('/api/review/return')).json();
   assert.equal(returned.state.review.id, 'saved');
-  assert.equal(returned.state.history.length, 4);
+  assert.equal(returned.state.history.length, 5);
 });
 
 test('there is no reset for the live CRM', async (t) => {

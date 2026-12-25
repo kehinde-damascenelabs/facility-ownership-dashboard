@@ -162,8 +162,9 @@ test('creating a missing account twice cannot produce two', async (t) => {
   const batavia = [...sim.accounts.values()].filter((a) => a.name === 'Bellhaven of Batavia');
   assert.equal(batavia.length, 1);
   assert.equal(batavia[0].parent_id, 'P-BELL');
-  // Its administrator is now a real, separate decision.
-  assert.equal(find(app.getState(), `administrator|${batavia[0].account_id}`).status, 'open');
+  // Its administrator came with it, once.
+  assert.equal([...sim.contacts.values()].filter((c) => c.account_id === batavia[0].account_id).length, 1);
+  assert.equal(find(app.getState(), `administrator|${batavia[0].account_id}`), undefined);
 });
 
 test('Owosso: the duplicate is marked, nothing is deleted, and its contact can then be moved', async (t) => {
@@ -285,7 +286,7 @@ test('a create whose read-back could not be read succeeds on retry without a sec
   assert.equal(retry.apply.status, 'applied');
   assert.ok(retry.apply.steps.some((s) => /Found the account an earlier attempt created/.test(s)));
   assert.equal(named(sim, 'Bellhaven of Batavia').length, 1);
-  assert.equal(writes(sim).filter((w) => w.startsWith('POST')).length, 1);
+  assert.equal(writes(sim).filter((w) => w === 'POST /api/v1/accounts').length, 1);
 });
 
 test('a contact stored without its title stays on the worklist and is not created twice', async (t) => {

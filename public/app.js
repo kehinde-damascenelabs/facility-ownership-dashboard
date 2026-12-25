@@ -739,7 +739,7 @@ function opened(list) {
   const now = list.filter((i) => i.when === 'now');
   const then = list.filter((i) => i.when === 'with');
   const later = list.filter((i) => i.when === 'later');
-  const line = (i) => `<li>${h(i.title)}<span class="sub">${i.accountId ? ` on ${accountTag(i.accountId, i.accountName)}` : ''}: ${h(i.crmValue)} → ${h(i.siteValue)}</span></li>`;
+  const line = (i) => `<li>${h(i.title)}<span class="sub">${i.accountId ? ` on ${accountTag(i.accountId, i.accountName)}` : ''}: ${h(i.crmValue)} → ${h(i.siteValue)}${i.brings ? `, with ${h(i.brings.siteValue)} as Administrator` : ''}</span></li>`;
   return `${now.length ? `<ul>${now.map(line).join('')}</ul>` : ''}${then.length ? `<div class="sub">And after that, in the same submission:</div><ul>${then.map(line).join('')}</ul>` : ''}${later.length ? `<div class="sub">Only later:</div><ul>${later.map(line).join('')}</ul>` : ''}`;
 }
 
@@ -862,12 +862,21 @@ function fieldsHtml(fields, draft, facility) {
       cells: [
         `<b>${item.after ? '↳ ' : ''}${h(item.title)}</b><div class="sub">${item.accountId ? `on ${accountTag(item.accountId, item.accountName)}` : 'no CRM account yet'}</div>${item.status === 'open' ? badge(STANCE[item.stance]) : badge(STATUS[item.status])}`,
         `${item.valueLabels[0] === 'CRM' ? '' : `<div class="sub">${h(item.valueLabels[0])}</div>`}${h(item.crmValue)}`,
-        `${item.valueLabels[1] === 'Website' ? '' : `<div class="sub">${h(item.valueLabels[1])}</div>`}${h(item.siteValue)}`,
+        `${item.valueLabels[1] === 'Website' ? '' : `<div class="sub">${h(item.valueLabels[1])}</div>`}${h(item.siteValue)}${item.brings ? `<div class="sub">Administrator: ${h(item.brings.siteValue)}</div>` : ''}`,
         choiceHtml(item, draft, facility),
       ],
       detail: () => `<div class="why-box">${whyHtml(item)}</div>`,
     };
   }), 'inner choices');
+}
+
+// The records that creating an account makes, field by field.
+function newAccountHtml(item) {
+  const a = item.action.account;
+  const row = (label, value) => `<div><dt>${label}</dt><dd>${h(value || '(none published)')}</dd></div>`;
+  return `<b>${h(item.change.summary)}</b> for ${h(item.facilityName)}. <span class="sub">An account already in the CRM with this name and address is used instead of making a second one.</span>
+    <dl class="new-record">${row('Name', a.name)}${row('Parent company', S.operator.name)}${row('Address', `${a.billing_street}, ${a.billing_city}, ${a.billing_state} ${a.billing_zip}`)}${row('Phone', a.phone)}${row('Care type', a.care_type)}${row('CRM status', a.status)}
+      ${item.brings ? `<div class="contact"><dt>Administrator</dt><dd>${h(item.brings.action.contact.name)} <span class="sub">Added as a contact once the account is confirmed in the CRM.</span></dd></div>` : `<div class="contact"><dt>Administrator</dt><dd><span class="sub">None published, so no contact is added.</span></dd></div>`}</dl>`;
 }
 
 // What one step does, in the values it reads and writes.
@@ -880,7 +889,8 @@ function stepHtml({ item, choice }, draft, steps) {
   const relies = item.kind === 'duplicate' && steps.some((s) => s.choice === 'update' && s.item.accountId === draft.keep && ['parent', 'status'].includes(s.item.kind));
   const first = item.after && steps.find((s) => s.item.key === item.after);
   const moved = item.metBy && steps.some((s) => s.item.key === item.metBy && s.choice === 'update');
-  const what = ['create_account', 'chow'].includes(item.action.type) ? h(item.effect)
+  if (item.action.type === 'create_account') return newAccountHtml(item);
+  const what = item.action.type === 'chow' ? h(item.effect)
     : item.change.changes.map((c) => `${h(c.field)}: ${c.before === null ? '' : `${h(c.before)} → `}<b>${h(c.after)}</b>`).join(' · ');
   return `<b>${h(item.change.summary)}</b> on ${on}. ${what}${relies ? ' <span class="sub">Only attempted if the parent and status changes on the record you keep complete.</span>' : ''}${first ? ` <span class="sub">Only attempted once "${h(first.item.change.summary)}" is confirmed in the CRM.</span>` : ''}${moved ? ' <span class="sub">Not needed if the contact move before it completes: that contact is used and no second one is added.</span>' : ''}`;
 }
@@ -899,7 +909,7 @@ function reviewHtml(facility) {
   const showing = new Set(draft.seen.items.filter((i) => [...matches, ...duplicates, ...fields, ...later].includes(i)).map((i) => i.key));
   const settled = queueViews().all.filter((e) => e.reviewKey === facility && !e.audit && !needsDecision(e) && e.status !== 'waiting' && !showing.has(e.key));
   const required = noteNeeded(draft, steps);
-  const changes = steps.filter((s) => s.choice === 'update').length;
+  const changes = steps.filter((s) => s.choice === 'update').reduce((n, s) => n + (s.item.brings ? 2 : 1), 0);
   const asks = matches.length || duplicates.length || fields.length;
   // The evidence comes first, then any question that decides which record this is
   // about, then every field choice in one section, then what submitting does.

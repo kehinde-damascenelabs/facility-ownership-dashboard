@@ -64,7 +64,7 @@ test('Run Check and a submission work over HTTP', async (t) => {
   const { base, post } = await start(t);
   const run = await (await post('/api/run', {})).json();
   assert.equal(run.result.status, 'ok');
-  assert.equal(run.state.items.length, 16);
+  assert.equal(run.state.items.length, 15);
   const item = find(run.state, 'phone|A-GOSHEN');
   const decided = await post('/api/review/submit', { id: 'over-http', facility: item.reviewKey, choices: [{ key: item.key, fingerprint: item.fingerprint, choice: 'update' }] });
   assert.equal(decided.status, 200);

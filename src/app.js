@@ -15,6 +15,8 @@ const SCRAPERS = { bellhaven: scrapeBellhaven };
 
 export { UserError };
 
+const sameNewAccount = (a, b) => a?.type === 'create_account' && b.type === 'create_account' && JSON.stringify(a.account) === JSON.stringify(b.account);
+
 // crmFetch is for tests only: it stands in for the network under the live CRM client.
 export async function createApp(config, { simPort = config.simPort, simulator = null, fetchText, crm: crmOverride = null, crmFetch } = {}) {
   const operator = config.operator;
@@ -96,16 +98,17 @@ export async function createApp(config, { simPort = config.simPort, simulator = 
       else {
         // Records that earlier attempts of this same approval created, so a
         // create is never sent a second time. "Same approval" means the same
-        // item with the same proposal: a record made for an older, different
+        // item with the same proposal, or the same new account when only the
+        // administrator to add to it differs: a record made for an older, different
         // proposal is found by its name and address instead, or not at all.
         const priorCreated = store.decisions(operator.key)
-          .filter((d) => d.item_key === item.key && d.target === config.target && d.fingerprint === item.fingerprint)
+          .filter((d) => d.item_key === item.key && d.target === config.target && (d.fingerprint === item.fingerprint || sameNewAccount(d.item.action, item.action)))
           .flatMap((d) => d.apply_detail?.created ?? []);
         apply = await applyAction(item.action, crm, { priorCreated });
       }
     }
     const { records, ...log } = apply;
-    const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, after, metBy, ...shown } = item;
+    const { status, decision: _d, previous, reopened, when, change, reviewKey, reviewName, reviewPlace, after, metBy, brings, ...shown } = item;
     store.addDecision({ operator: operator.key, item: shown, decision, reason: why, target: config.target, apply: { ...log, submission } });
     if (records) store.patchSnapshot(operator.key, records);
     return log;

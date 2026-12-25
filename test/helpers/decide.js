@@ -21,7 +21,8 @@ export async function decide(reviews, key, decision = 'approve', note = '') {
     const choice = decision === 'unresolved' ? 'unresolved' : decision === 'approve' && item.action.type !== 'none' ? 'update' : 'keep';
     await reviews.submitReview({ id, review, facility, keep, note, choices: [{ key, choice, fingerprint }] });
   }
-  const saved = reviews.getState().history.find((d) => d.submission?.id === id);
+  // Creating an account also saves what came of its administrator. This is the item's own result.
+  const saved = reviews.getState().history.find((d) => d.submission?.id === id && d.kind === item.kind);
   const { created = [] } = reviews.store?.decisions('bellhaven').find((d) => d.id === saved.id).apply_detail ?? {};
   return { apply: { status: saved.applyStatus, steps: saved.steps, error: saved.error, stale: saved.stale, created } };
 }

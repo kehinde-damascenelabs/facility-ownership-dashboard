@@ -200,6 +200,11 @@ table.queue tr.open > td { border-bottom: 0; background: var(--hover); }
 .submit { border-color: var(--accent); }
 .plan { margin: 0 0 8px; padding-left: 20px; font-size: 13.5px; }
 .plan li { padding: 2px 0; overflow-wrap: anywhere; }
+.new-record { margin: 6px 0 4px; }
+.new-record > div { display: grid; grid-template-columns: 130px 1fr; gap: 2px 12px; padding: 2px 0; }
+.new-record dt { color: var(--muted); }
+.new-record dd { margin: 0; }
+.new-record .contact { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
 .needed { text-transform: none; letter-spacing: 0; }
 .review textarea { width: 100%; min-height: 54px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .review .buttons { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }

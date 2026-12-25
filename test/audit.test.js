@@ -174,7 +174,7 @@ test('the operator with a website covers accounts tied to it under other parents
 
 test('the findings leave the review items and their decisions as they were', async (t) => {
   const { app, state } = await check(t);
-  assert.equal(state.items.length, 16);
+  assert.equal(state.items.length, 15);
   assert.ok(state.items.every((i) => !i.key.startsWith('audit|')));
   assert.equal(state.counts.open, 13);
   await decide(app, 'phone|A-GOSHEN', 'reject', 'A direct line.');

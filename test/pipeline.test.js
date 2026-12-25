@@ -21,7 +21,7 @@ test('a first check finds the expected items and a second identical check asks n
   t.after(() => app.close());
   const first = await app.runCheckNow('manual');
   assert.equal(first.status, 'ok');
-  assert.deepEqual({ listings: first.summary.listings, items: first.summary.items, open: first.summary.open, waiting: first.summary.waiting }, { listings: 9, items: 16, open: 13, waiting: 3 });
+  assert.deepEqual({ listings: first.summary.listings, items: first.summary.items, open: first.summary.open, waiting: first.summary.waiting }, { listings: 9, items: 15, open: 13, waiting: 2 });
   assert.equal(first.summary.newlyOpen, 13);
   const second = await app.runCheckNow('schedule');
   assert.equal(second.summary.newlyOpen, 0);
@@ -77,7 +77,8 @@ test('every past decision names the account it belongs to, so the queue can grou
   // The new account is offered only once the look-alike record has been ruled out.
   await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'reject', 'Different street, phone and administrator.');
   await decide(app, 'create_account|bellhaven-at-union-square', 'approve');
-  const [created, ruledOut, phone] = app.getState().history;
+  const [administrator, created, ruledOut, phone] = app.getState().history;
+  assert.equal(administrator.accountId, created.accountId, 'and so does the contact added to it');
   assert.equal(ruledOut.accountId, 'A-UNION');
   assert.equal(phone.accountId, 'A-GOSHEN');
   assert.equal(phone.summary, 'Update phone');

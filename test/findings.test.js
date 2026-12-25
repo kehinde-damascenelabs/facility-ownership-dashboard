@@ -92,15 +92,25 @@ test('a duplicate with an unpaid balance is not recommended automatically', () =
 
 test('a listing with no CRM record at all gets a create proposal', () => {
   const ev = run();
-  assert.deepEqual(keys(ev, 'bellhaven-of-batavia'), ['administrator:wait', 'create_account:change']);
+  assert.deepEqual(keys(ev, 'bellhaven-of-batavia'), ['create_account:change']);
   assert.equal(ev.listings.find((l) => l.id === 'bellhaven-of-batavia').link, 'missing');
+});
+
+test('the administrator is part of what a new account proposes, and a listing without one proposes none', () => {
+  const create = (change) => get(run(change), 'create_account|bellhaven-of-batavia');
+  const listing = (d) => d.listings.find((l) => l.id === 'bellhaven-of-batavia');
+  const name = listing(world()).administrator;
+  assert.match(create().effect, new RegExp(`${name} is added to it as a contact with the title Administrator`));
+  const other = create((d) => { listing(d).administrator = 'Someone Else'; });
+  assert.notEqual(other.fingerprint, create().fingerprint, 'another administrator is another proposal');
+  assert.doesNotMatch(create((d) => { listing(d).administrator = ''; }).effect, /Administrator/);
 });
 
 test('Union Square: a similar name at another street blocks creation until the reviewer rules it out', () => {
   const open = run();
   assert.deepEqual(keys(open, 'bellhaven-at-union-square'), ['possible_match:none']);
   const ruledOut = run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: 'Different street, phone and administrator.' }]]));
-  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['administrator:wait', 'create_account:change', 'possible_match:none']);
+  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['create_account:change', 'possible_match:none']);
   assert.equal(ruledOut.accounts.find((a) => a.account_id === 'A-UNION').link, 'ruled_out');
 });
 

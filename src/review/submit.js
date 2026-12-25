@@ -74,8 +74,16 @@ function resolve(state, now, facility, { answers = {}, keep = null }) {
       followers.set(i.key, { ...i, when: 'with', after: first.key });
     }
   }
+  // Creating an account brings its administrator with it. That is one choice and two
+  // writes, so the contact is a step of its own with its own result, but it is not offered.
+  const brings = new Map();
+  for (const [key, i] of followers) {
+    if (i.action.type !== 'create_contact' || known.get(i.after).action.type !== 'create_account') continue;
+    brings.set(i.after, i);
+    followers.delete(key);
+  }
   const replaced = new Set([...followers.values()].map(savedKey));
-  const items = present.filter((i) => !replaced.has(i.key)).map((i) => ({ ...i, when: i.status === 'waiting' ? 'later' : 'now' }));
+  const items = present.filter((i) => !replaced.has(i.key)).map((i) => ({ ...i, when: i.status === 'waiting' ? 'later' : 'now', ...(brings.has(i.key) ? { brings: brings.get(i.key) } : {}) }));
   for (const i of followers.values()) items.splice(items.findIndex((x) => x.key === i.after) + 1, 0, i);
   // The administrator of the record to keep may be the contact that is moved to it.
   for (const i of items) {
@@ -108,7 +116,7 @@ export function preview(state, input) {
     const answered = (answer) => resolve(state, now, input.facility, { answers: { ...rest, [accountId]: answer } });
     const opened = ({ items }) => items
       .filter((i) => !without.has(i.key))
-      .map(({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }) => ({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when }));
+      .map(({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when, brings }) => ({ key, kind, title, accountId: on, accountName, crmValue, siteValue, when, ...(brings ? { brings: { siteValue: brings.siteValue } } : {}) }));
     const same = item.action.type === 'none' ? null : answered('same');
     whatIf[accountId] = { same: !same || same.taken ? null : opened(same), different: opened(answered('different')) };
   }
@@ -155,6 +163,7 @@ export function plan(state, input) {
     if (choice === 'update' && item.action.type === 'none') throw new UserError(400, `"${item.title}" has no change to make.`);
     if (choice === 'unresolved' && item.stance !== 'none') throw new UserError(400, `"${item.title}" is updated, kept, or left for later.`);
     steps.push({ item, choice });
+    if (choice === 'update' && item.brings) steps.push({ item: item.brings, choice });
   }
 
   // Marking a duplicate always follows from an explicit choice of the record to keep.

@@ -664,6 +664,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       const ruledOut = candidates.filter((r) => r.ruledOut);
       const supersededHere = facilities.filter((a) => isRetired(a) && signals(listing, a).address);
       const notAccounts = ruledOut.map((r) => r.a.account_id).sort();
+      // The published administrator is added to the account by the same choice, so it is part of what is approved.
+      const administrator = normPerson(listing.administrator) ? listing.administrator : null;
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `create_account|${listing.id}`, kind: 'create_account', stance: 'change',
@@ -676,22 +678,22 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           ...namesakes.map((r) => ({ tone: 'info', text: `"${r.a.name}" in ${r.a.billing_city}, ${r.a.billing_state} has the same name but is in a different city, and neither its address nor its phone matches. It is treated as a different facility and is not changed.` })),
           ...supersededHere.map((a) => ({ tone: 'info', text: `"${a.name}" (${a.account_id}) is at this address but was already settled by an earlier correction and points to another account. It is not reused.` })),
         ],
-        effect: `Create an account "${listing.name}" under ${operator.name} with the published address, care type "${spec.care_type}", phone and status Active. An existing match under ${operator.name} is looked for first, so approving twice cannot create two.`,
+        effect: `Create an account "${listing.name}" under ${operator.name} with the published address, care type "${spec.care_type}", phone and status Active. An existing match under ${operator.name} is looked for first, so approving twice cannot create two.${administrator ? ` Once the account is confirmed, ${administrator} is added to it as a contact with the title Administrator.` : ''}`,
         caveat: UNVERIFIED_WRITE,
         action: { type: 'create_account', account: spec, ...(notAccounts.length ? { notAccounts } : {}) },
-        material: ['create_account', listing.id, spec],
+        material: ['create_account', listing.id, spec, ...(administrator ? [administrator] : [])],
       });
     }
 
-    // The published administrator of an account that does not exist yet.
-    if (normPerson(listing.administrator) && !primary && (held.length || (!linked.length && !openCandidates.length))) {
+    // The published administrator of the account that an ownership change creates.
+    // A new account with no ownership change brings its administrator with it (step 5).
+    if (normPerson(listing.administrator) && !primary && held.length) {
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `administrator|new|${listing.id}`, kind: 'administrator', stance: 'wait',
         title: 'Administrator for the new account', crmValue: '(account not created yet)', siteValue: listing.administrator,
         waitingOn: 'Waiting for the new account to be created.',
-        // An account kept for billing gets its replacement through the ownership change.
-        blockedBy: held.length ? `parent|${held[0].a.account_id}` : `create_account|${listing.id}`,
+        blockedBy: `parent|${held[0].a.account_id}`,
         effect: `Once the new account exists, adding ${listing.administrator} as its Administrator contact becomes its own choice.`,
         caveat: UNVERIFIED_WRITE,
         action: { type: 'none' },
