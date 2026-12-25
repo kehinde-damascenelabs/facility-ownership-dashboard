@@ -10,11 +10,12 @@
 // stance is the tool's own position on an item:
 //   change  the evidence supports the proposed change
 //   keep    a real difference, but the CRM value should stay
+//   different  the evidence supports ruling this record out as another facility
 //   none    the evidence is not enough for a recommendation; a person decides
 //   wait    cannot be acted on until another item has been applied
 import { createHash } from 'node:crypto';
-import { signals, linkStrength, describeBasis, evidenceCount } from './link.js';
-import { normStreet, normName, normPhone, normPerson, isPoBox, sameText, distinctivePhrase } from './normalize.js';
+import { signals, conflicts, looksDifferent, linkStrength, describeBasis, evidenceCount } from './link.js';
+import { normStreet, normName, normPhone, normPerson, isPoBox, sameText, distinctivePhrase, tenDigits } from './normalize.js';
 
 const fingerprint = (material) => createHash('sha256').update(JSON.stringify(material)).digest('hex').slice(0, 16);
 const money = (n) => `$${Number(n || 0).toLocaleString('en-US')}`;
@@ -563,7 +564,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       }
     }
 
-    // 4. Candidates: the reviewer is asked, nothing is proposed for the CRM.
+    // 4. Candidates: the reviewer is asked, nothing is proposed for the CRM. The
+    //    tool takes a position only when the record came up on a similar name and
+    //    everything else that can be compared says it is another facility.
     for (const r of candidates) {
       const a = r.a;
       // Which of the two questions this record raises. While it is still a
@@ -601,12 +604,16 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
             : r.sig.phone ? 'Record with the published phone number'
               : r.sig.administrator ? 'Record that lists the published administrator'
                 : 'Similarly named record in the same city';
+      const against = conflicts(listing, a, people);
+      const different = !!r.similarName && !r.contested && looksDifferent(r.sig, against);
+      // A detail that is missing or only written differently is shown as unknown, not as a difference.
+      const apart = (field) => (against[field] ? 'differ' : 'unknown');
       const contested = r.contested
         ? { tone: 'unknown', text: `This record is already linked to ${r.contested.name}, which it matches on at least as many points. One CRM record cannot stand for two communities.` }
         : null;
       add({
         ...facility, accountId: a.account_id, accountName: a.name, basis: null,
-        key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: 'none',
+        key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: different ? 'different' : 'none',
         title,
         // Display only, and deliberately not part of `material` below: the
         // label can change (another record gets confirmed) without the
@@ -618,12 +625,14 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         identityFingerprint: fingerprint(['identity', listing.id, a.account_id, normStreet(listing.street), listing.zip, r.contested ? r.contested.id : null]),
         // The evidence at the time of the ruling. "Same facility" stands while
         // none of it has gone; "different facility" stands while none is added.
-        identityEvidence: { address: r.sig.address, name: r.sig.name, phone: r.sig.phone, administrator: r.sig.administrator },
+        // against: whether the tool recommended "different facility" on it.
+        identityEvidence: { address: r.sig.address, name: r.sig.name, phone: r.sig.phone, administrator: r.sig.administrator, against: different },
         evidence: [
           ...(contested ? [contested] : []),
+          ...(different ? [{ tone: 'differ', text: `Recommended answer: Different facility. Only a similar name in the same city brought this record up. The street address, phone number and administrator are known on both sides, and all three differ.` }] : []),
           r.sig.address
             ? { tone: 'agree', text: 'Street address matches the website.' }
-            : { tone: 'differ', text: `Street address differs: the CRM has ${a.billing_street || 'none'}, the website has ${listing.street}. ${where}` },
+            : { tone: apart('address'), text: `${isPoBox(a.billing_street) || !a.billing_street ? 'Street address cannot be compared' : 'Street address differs'}: the CRM has ${a.billing_street || 'none'}, the website has ${listing.street}. ${where}` },
           { tone: careAgrees ? 'agree' : 'differ', text: `Care type ${careAgrees ? 'agrees' : 'differs'}: CRM "${a.care_type || 'none'}", website "${listing.care.join('; ')}".` },
           r.sig.name
             ? { tone: 'agree', text: `Name matches: CRM "${a.name}", website "${listing.name}".` }
@@ -634,13 +643,13 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
             ? { tone: 'unknown', text: listing.phone ? `The website shows "${listing.phone}" where a phone number would be, so the phone cannot be compared.` : 'The website publishes no phone for this community, so the phone cannot be compared.' }
             : r.sig.phone
               ? { tone: 'agree', text: `Phone matches: ${listing.phone}.` }
-              : { tone: 'differ', text: `Phone differs: CRM ${a.phone || 'none'}, website ${listing.phone}.` },
+              : { tone: apart('phone'), text: `${against.phone ? 'Phone differs' : tenDigits(a.phone) && tenDigits(listing.phone) ? 'Phone is the same number, written differently' : 'Phone cannot be compared'}: CRM ${a.phone || 'none'}, website ${listing.phone}.` },
           !listing.administrator
             ? { tone: 'unknown', text: 'The website publishes no administrator for this community, so the contacts cannot be compared.' }
             : r.sig.administrator
               ? { tone: 'agree', text: `Its contacts include the published administrator, ${listing.administrator}.` }
               : people.length
-                ? { tone: 'differ', text: `Its contacts do not include the published administrator: ${people.map(contactLabel).join('; ')}.` }
+                ? { tone: apart('administrator'), text: `Its contacts do not include the published administrator: ${people.map(contactLabel).join('; ')}.` }
                 : { tone: 'unknown', text: 'It has no contacts, so the administrator cannot be compared.' },
           onlyOperatorRecordHere
             ? { tone: 'info', text: `Already filed under ${parentLabel(a)}, and it is the only record under that parent at this address. The parent alone does not link it, because the parent is what is under review.` }
@@ -650,9 +659,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         ],
         effect: r.contested
           ? `No CRM change either way. "Same facility" is not offered, because the record already stands for ${r.contested.name}. "Different facility" records that it is not ${listing.name}; a new account is then proposed for this community. Leave it unresolved if the two listings may be one facility.`
-          : `No CRM change either way. "Same facility" records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own choice' : 'its corrections are then proposed, each as its own choice'}. "Different facility" records that it is another one and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
+          : `${different ? 'The tool recommends "Different facility". ' : ''}No CRM change either way. "Same facility" records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own choice' : 'its corrections are then proposed, each as its own choice'}. "Different facility" records that it is another one and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
         action: r.contested ? { type: 'none' } : { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
-        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName, ...(r.contested ? ['contested', r.contested.id] : [])],
+        material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName, ...(r.contested ? ['contested', r.contested.id] : []), ...(different ? ['different'] : [])],
       });
     }
 

@@ -16,6 +16,15 @@ const latestByKey = (decisions) => {
   return map;
 };
 
+// What a decision on a match question said about the record. The choice that was
+// made says it. Decisions from before choices were saved were either an approval,
+// for "same facility", or a rejection, for "different facility".
+const rulingOf = (d) => {
+  const choice = d.apply_detail?.submission?.choice;
+  if (choice === 'same' || choice === 'different') return choice;
+  return { approve: 'same', reject: 'different' }[d.decision] ?? null;
+};
+
 const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decidedAt: d.decided_at, applyStatus: d.apply_status, steps: d.apply_detail?.steps ?? [], error: d.apply_detail?.error ?? null, stale: !!d.apply_detail?.stale, choice: d.apply_detail?.submission?.choice ?? null });
 
 // A ruling on who a record is ("same facility" / "different facility") holds
@@ -24,15 +33,20 @@ const brief = (d) => ({ id: d.id, decision: d.decision, reason: d.reason, decide
 // the evidence it was given on, in one direction each:
 //   "same facility"       stands while none of the evidence it rested on is gone
 //   "different facility"  stands while no new evidence points to the record
+// An approved recommendation of "different facility" also needs the evidence to
+// still support it, and "same facility" is asked again once it starts to say otherwise.
+// Rulings from before the tool made recommendations say nothing about that, and stand.
 // "Unresolved" is not a ruling: it is tied to the exact evidence it was given on.
 const EVIDENCE = ['address', 'name', 'phone', 'administrator'];
 const rulingHolds = (item, d) => {
-  if (item.kind !== 'possible_match' || d.decision === 'unresolved') return false;
+  if (item.kind !== 'possible_match' || !rulingOf(d)) return false;
   if (!item.identityFingerprint || d.item?.identityFingerprint !== item.identityFingerprint) return false;
   const then = d.item.identityEvidence;
   const now = item.identityEvidence;
   if (!then || !now) return false;
-  return d.decision === 'approve' ? EVIDENCE.every((k) => !then[k] || now[k]) : EVIDENCE.every((k) => !now[k] || then[k]);
+  return rulingOf(d) === 'same'
+    ? EVIDENCE.every((k) => !then[k] || now[k]) && !(now.against && then.against === false)
+    : EVIDENCE.every((k) => !now[k] || then[k]) && (now.against || !then.against);
 };
 
 export function statusFor(item, decision, target) {
@@ -96,9 +110,9 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
   for (const item of base.items) {
     if (item.kind !== 'possible_match') continue;
     const d = latest.get(item.key);
-    if (!d || d.decision === 'unresolved' || (target && d.target !== target)) continue;
+    if (!d || !rulingOf(d) || (target && d.target !== target)) continue;
     if (d.fingerprint !== item.fingerprint && !rulingHolds(item, d)) continue;
-    identity.set(`${item.listingId}|${item.accountId}`, { ruling: d.decision === 'approve' ? 'same' : 'different', reason: d.reason, at: d.decided_at });
+    identity.set(`${item.listingId}|${item.accountId}`, { ruling: rulingOf(d), reason: d.reason, at: d.decided_at });
   }
   for (const [pair, answer] of pending.identity ?? []) {
     if (answer === 'unresolved') identity.delete(pair);
@@ -210,7 +224,7 @@ function countItems(items, evaluation, perFacility, facilityState) {
   const c = emptyCounts();
   c.items = items.length;
   for (const i of items) {
-    if (i.status === 'open') { c.open += 1; if (i.stance === 'change') c.ready += 1; else if (i.stance === 'keep') c.keep += 1; else c.judgment += 1; }
+    if (i.status === 'open') { c.open += 1; if (['change', 'different'].includes(i.stance)) c.ready += 1; else if (i.stance === 'keep') c.keep += 1; else c.judgment += 1; }
     if (i.status === 'apply_failed') { c.open += 1; c.failed += 1; }
     if (i.status === 'waiting') c.waiting += 1;
     if (i.status === 'unresolved') c.unresolved += 1;

@@ -19,6 +19,15 @@ const DECISION_FOR = { same: 'approve', different: 'reject', unresolved: 'unreso
 // A step that relies on another one always comes right after it.
 const ORDER = ['possible_match', 'parent', 'create_account', 'status', 'name', 'address', 'phone', 'care', 'duplicate', 'contact_move', 'administrator', 'possible_successor', 'not_listed'];
 
+// The decision a choice is saved as. Agreeing with a recommendation is an approval,
+// also when what is agreed on is to keep a value or to rule a record out. Going
+// against a recommended "different facility" declines it. The choice is saved as well.
+const decisionFor = ({ item, choice }) => {
+  if (choice === 'keep' && item.stance === 'keep') return 'approve';
+  if (item.stance === 'different' && choice !== 'unresolved') return choice === 'different' ? 'approve' : 'reject';
+  return DECISION_FOR[choice];
+};
+
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const undecided = (item) => ['open', 'apply_failed'].includes(item.status);
 const creates = (item) => ['create_account', 'chow'].includes(item.action.type);
@@ -178,14 +187,14 @@ export function plan(state, input) {
   }
 
   const overrides = (s) => (s.choice === 'keep' && s.item.stance === 'change')
+    || (s.choice === 'same' && s.item.stance === 'different')
     || (s.item.kind === 'duplicate' && s.choice === 'update' && !!seen.keep.recommended && seen.keep.recommended !== keep);
   if (!note && steps.some((s) => s.choice === 'unresolved')) throw new UserError(400, 'Add a note that says why this is left unresolved.');
   if (!note && steps.some(overrides)) throw new UserError(400, 'Add a note that says why you are going against a recommendation.');
 
   const place = (s) => ORDER.indexOf(s.item.kind);
   const sorted = steps
-    // Keeping a value the tool also recommends keeping is an approval of that recommendation.
-    .map((s) => ({ ...s, decision: s.choice === 'keep' && s.item.stance === 'keep' ? 'approve' : DECISION_FOR[s.choice] }))
+    .map((s) => ({ ...s, decision: decisionFor(s) }))
     .sort((a, b) => place(a) - place(b) || a.item.key.localeCompare(b.item.key));
   const ordered = sorted.filter((s) => !s.item.after).flatMap((s) => [s, ...sorted.filter((f) => f.item.after === s.item.key)]);
   const chosen = new Set(steps.map((s) => s.item.key));

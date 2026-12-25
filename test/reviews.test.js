@@ -56,7 +56,7 @@ async function decidedReview(t) {
   const pristine = statuses(first.reviews.getState());
   const originalPhone = goshen(first.reviews.getState());
   await decide(first.reviews, PHONE, 'approve');
-  await decide(first.reviews, LOOKALIKE, 'reject', 'Different street, phone and administrator.');
+  await decide(first.reviews, LOOKALIKE, 'approve', 'Different street, phone and administrator.');
   await decide(first.reviews, CREATE, 'approve');
   await decide(first.reviews, 'phone|A-LIMA', 'reject', 'Waiting to hear back.');
   return { files, ...first, pristine, originalPhone };
@@ -86,7 +86,7 @@ test('what is decided in a rehearsal stays there, and returning brings back the 
   await reviews.reset();
   // Changes and a create made before can be rehearsed again.
   assert.equal((await decide(reviews, PHONE, 'approve')).apply.status, 'applied');
-  await decide(reviews, LOOKALIKE, 'reject', 'Rehearsing the same answer.');
+  await decide(reviews, LOOKALIKE, 'approve', 'Rehearsing the same answer.');
   const create = await decide(reviews, CREATE, 'approve');
   assert.equal(create.apply.status, 'applied');
   assert.match(create.apply.steps.join(' '), /Creating account/);

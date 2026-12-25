@@ -108,9 +108,9 @@ test('the administrator is part of what a new account proposes, and a listing wi
 
 test('Union Square: a similar name at another street blocks creation until the reviewer rules it out', () => {
   const open = run();
-  assert.deepEqual(keys(open, 'bellhaven-at-union-square'), ['possible_match:none']);
+  assert.deepEqual(keys(open, 'bellhaven-at-union-square'), ['possible_match:different']);
   const ruledOut = run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: 'Different street, phone and administrator.' }]]));
-  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['create_account:change', 'possible_match:none']);
+  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['create_account:change', 'possible_match:different']);
   assert.equal(ruledOut.accounts.find((a) => a.account_id === 'A-UNION').link, 'ruled_out');
 });
 
@@ -222,7 +222,7 @@ test('the same name in the same city at another address is a question, and no ac
   const question = get(open, 'possible_match|bellhaven-of-batavia|A-BAT-OLD');
   assert.equal(question.title, 'Record with the same name in this city');
   assert.ok(tones(question).some((line) => /^agree: Name matches/.test(line)));
-  assert.ok(tones(question).some((line) => /^differ: Street address differs: the CRM has PO Box 7, the website has 70 Clinic Dr\. Same city and ZIP\./.test(line)));
+  assert.ok(tones(question).some((line) => /^unknown: Street address cannot be compared: the CRM has PO Box 7, the website has 70 Clinic Dr\. Same city and ZIP\./.test(line)));
   assert.equal(open.listings.find((l) => l.id === 'bellhaven-of-batavia').link, 'unconfirmed');
 
   // Ruled out: the create proposal says so instead of claiming nothing matched.
@@ -667,4 +667,62 @@ test('a second linked record is not labelled a duplicate until the CRM marks it 
   assert.equal(account(after, extra.account_id).link, 'duplicate');
   assert.equal(account(after, extra.account_id).pointsTo, keep);
   assert.equal(account(after, keep).link, 'linked', 'the account that was kept stays linked to the listing');
+});
+
+// ---- recommending "different facility" ----
+
+const UNION = 'possible_match|bellhaven-at-union-square|A-UNION';
+
+test('a similar name is recommended as a different facility when the street, phone and administrator all differ', () => {
+  const item = get(run(), UNION);
+  assert.equal(item.stance, 'different');
+  assert.equal(item.evidence[0].tone, 'differ');
+  assert.match(item.evidence[0].text, /Recommended answer: Different facility\. .*all three differ/);
+  for (const line of [/^differ: Street address differs/, /^differ: Phone differs/, /^differ: Its contacts do not include/]) assert.ok(tones(item).some((t) => line.test(t)), String(line));
+  assert.equal(item.action.type, 'confirm_identity', 'agreeing changes nothing in the CRM');
+});
+
+test('the recommendation is about the evidence, not about one community', () => {
+  const ev = run((d) => {
+    d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-OTHER'), account_id: 'A-GROVE', name: 'Larkspur Grove House', billing_street: '3 Quarry Rd', billing_city: 'Dayton', billing_state: 'OH', billing_zip: '44055', phone: '(555) 030-0055' });
+    d.contacts.push({ contact_id: 'C-GROVE', account_id: 'A-GROVE', name: 'Gil Third', title: 'Administrator', email: '', phone: '', is_active: true });
+    d.listings.push({ ...d.listings[0], id: 'bellhaven-larkspur-grove', name: 'Bellhaven Larkspur Grove', street: '700 Orchard Ave', city: 'Dayton', zip: '44056', administrator: 'Lara Published', phone: '(555) 010-0055' });
+  });
+  assert.equal(get(ev, 'possible_match|bellhaven-larkspur-grove|A-GROVE').stance, 'different');
+});
+
+test('missing data and formatting are not conflicts, so the question stays neutral', () => {
+  const union = (d) => d.accounts.find((a) => a.account_id === 'A-UNION');
+  const listing = (d) => d.listings.find((l) => l.id === 'bellhaven-at-union-square');
+  const contact = (d) => d.contacts.find((c) => c.contact_id === 'C-UNION');
+  const cases = {
+    'no phone in the CRM': (d) => { union(d).phone = ''; },
+    'no phone on the website': (d) => { listing(d).phone = 'Coming soon'; },
+    'half a phone number': (d) => { union(d).phone = '030-0008'; },
+    'the same phone with a country code and an extension': (d) => { union(d).phone = '+1 555.010.0008 ext. 4'; },
+    'no street in the CRM': (d) => { union(d).billing_street = ''; },
+    'a billing PO Box': (d) => { union(d).billing_street = 'P.O. Box 12'; },
+    'another number on the same street': (d) => { union(d).billing_street = '12 Union Green Drive, Suite 3'; },
+    'a street with no house number': (d) => { union(d).billing_street = 'Commerce Parkway'; },
+    'no contacts': (d) => { d.contacts = d.contacts.filter((c) => c !== contact(d)); },
+    'no contact titled Administrator': (d) => { contact(d).title = 'Billing Coordinator'; },
+    'no administrator on the website': (d) => { listing(d).administrator = ''; },
+    'an administrator who shares a name': (d) => { contact(d).name = 'U. New'; },
+  };
+  for (const [what, change] of Object.entries(cases)) {
+    const item = get(run(change), UNION);
+    assert.equal(item.stance, 'none', what);
+    assert.doesNotMatch(item.evidence.map((e) => e.text).join(' '), /Recommended answer/, what);
+  }
+  const missing = tones(get(run(cases['no phone in the CRM']), UNION));
+  assert.ok(missing.some((t) => /^unknown: Phone cannot be compared/.test(t)), missing.join('\n'));
+  const written = tones(get(run(cases['the same phone with a country code and an extension']), UNION));
+  assert.ok(written.some((t) => /^unknown: Phone is the same number, written differently/.test(t)), written.join('\n'));
+});
+
+test('a shared address is never recommended as a different facility, whatever else differs', () => {
+  const ev = run((d) => { d.contacts.push({ contact_id: 'C-PC-OLD', account_id: 'A-PC-OLD', name: 'Olga Former', title: 'Administrator', email: '', phone: '', is_active: true }); });
+  const item = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
+  assert.equal(item.stance, 'none');
+  assert.ok(tones(item).some((t) => /^agree: Street address matches/.test(t)));
 });

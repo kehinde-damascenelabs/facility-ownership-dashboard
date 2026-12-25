@@ -10,13 +10,13 @@ const LABEL = {
 };
 
 // The action's short name, for a row that stands for several of them.
-function summaryOf(action) {
+function summaryOf(action, stance) {
   if (action.type === 'create_account') return 'Create account';
   if (action.type === 'chow') return 'Record ownership change';
   if (action.type === 'create_contact') return 'Add contact';
   if (action.type === 'update_contact') return 'Update contact title';
   if (action.type === 'move_contact') return 'Move contact';
-  if (action.type === 'confirm_identity') return 'Confirm same facility';
+  if (action.type === 'confirm_identity') return stance === 'different' ? 'Confirm different facility' : 'Confirm same facility';
   if (action.type !== 'update_account') return 'Keep as is';
   const set = action.set;
   if (set.duplicate_of_account) return 'Mark as duplicate';
@@ -63,5 +63,5 @@ export function describeChange(item, { created = [], nameOf = (id) => id } = {})
   } else if (action.type === 'move_contact') {
     changes.push({ field: `Contact ${item.crmValue}`, before: `On ${account(action.fromAccountId)}`, after: `On ${account(action.toAccountId)}` });
   }
-  return { summary: summaryOf(action), changes };
+  return { summary: summaryOf(action, item.stance), changes };
 }

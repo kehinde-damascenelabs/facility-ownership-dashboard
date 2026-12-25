@@ -26,6 +26,22 @@ export const normName = (name) =>
 export const distinctivePhrase = (name, brandWords = []) =>
   normName(name).split(' ').filter((w) => !brandWords.includes(w)).join(' ');
 
+// The street words that say what kind of street it is, not which one, and the
+// words that introduce a unit number.
+const STREET_KINDS = new Set([...Object.entries(STREET_WORDS).flat(), 'way', 'pike', 'loop', 'square', 'sq', 'route', 'rte', 'suite', 'ste', 'unit', 'apt', 'building', 'bldg', 'floor', 'fl', 'room', 'rm']);
+
+// "80 Union Green Dr" is number 80 with the words "union" and "green". Null when
+// there is no house number or no street name to compare, as with a PO Box.
+export function streetParts(street) {
+  const [number, ...rest] = words(street);
+  const name = rest.filter((w) => !STREET_KINDS.has(w));
+  return !isPoBox(street) && /^\d+[a-z]?$/.test(number ?? '') && name.length ? { number, name } : null;
+}
+
+// The ten digits of a phone number, without a country code or an extension.
+// Empty when there are fewer, so half a number is never compared.
+export const tenDigits = (phone) => String(phone ?? '').replace(/\D/g, '').replace(/^1(?=\d{10})/, '').match(/^\d{10}/)?.[0] ?? '';
+
 export const normPhone = (phone) => String(phone ?? '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 
 export const normPerson = (name) => String(name ?? '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();

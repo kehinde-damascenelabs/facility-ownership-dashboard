@@ -12,7 +12,9 @@ export async function decide(reviews, key, decision = 'approve', note = '') {
   const facility = item.reviewKey;
   const id = `one-item-${made += 1}`;
   if (item.kind === 'possible_match') {
-    const answer = { approve: 'same', reject: 'different', unresolved: 'unresolved' }[decision];
+    // Approving a recommended "different facility" is agreeing that it is one.
+    const [agree, decline] = item.stance === 'different' ? ['different', 'same'] : ['same', 'different'];
+    const answer = { approve: agree, reject: decline, unresolved: 'unresolved' }[decision];
     await reviews.submitReview({ id, review, facility, note, answers: [{ accountId: item.accountId, answer, fingerprint: item.fingerprint }] });
   } else {
     // Marking a duplicate means saying which record is kept.

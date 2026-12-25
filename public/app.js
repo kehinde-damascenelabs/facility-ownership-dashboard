@@ -64,7 +64,7 @@ const REVIEW = {
   needs_decision: ['Needs decision', 'warn'], unresolved: ['Unresolved', 'info'], waiting: ['Waiting', 'muted'],
   reconciled: ['Reconciled', 'ok'], no_items: ['Nothing to review', 'muted'],
 };
-const STANCE = { verify: ['To verify', 'info'], change: ['Ready to approve', 'ok'], keep: ['Recommend no change', 'muted'], none: ['Needs your judgment', 'warn'], wait: ['Waiting', 'muted'] };
+const STANCE = { verify: ['To verify', 'info'], change: ['Ready to approve', 'ok'], keep: ['Recommend no change', 'muted'], different: ['Recommend different facility', 'ok'], none: ['Needs your judgment', 'warn'], wait: ['Waiting', 'muted'] };
 const STATUS = {
   open: ['Needs decision', 'warn'], apply_failed: ['Change failed', 'bad'], unresolved: ['Unresolved', 'info'],
   approved: ['Approved', 'ok'], rejected: ['Rejected', 'muted'], waiting: ['Waiting', 'muted'], verify: ['Needs verification', 'info'],
@@ -473,7 +473,16 @@ const CHOICE = {
   same: () => ['Same facility', 'ok'], different: () => ['Different facility', 'muted'], unresolved: () => ['Unresolved', 'info'],
   update: () => ['Update', 'ok'], keep: (kind) => [FIELDS.has(kind) ? 'Kept CRM value' : 'Left as it is', 'muted'],
 };
-const chosenAs = (d, kind) => (d.choice ? CHOICE[d.choice](kind) : DECISION[d.decision]);
+// Agreeing with a recommended "different facility" is an approval, and the
+// opposite answer declines it. The same answers to a neutral question are neither.
+const onRecommendation = (d) => (d.decision === 'approve' && d.choice === 'different') || (d.decision === 'reject' && d.choice === 'same');
+const chosenAs = (d, kind) => {
+  if (!d.choice) return DECISION[d.decision];
+  const chosen = CHOICE[d.choice](kind);
+  return onRecommendation(d) ? [`${DECISION[d.decision][0]} — ${chosen[0]}`, DECISION[d.decision][1]] : chosen;
+};
+const recommendationNote = (d) => (!onRecommendation(d) ? ''
+  : `<div>${d.decision === 'approve' ? "The reviewer approved the tool's recommendation that this is a different facility." : "The reviewer declined the tool's recommendation that this is a different facility."} This choice caused no CRM write.</div>`);
 
 // A row of the queue is either an item the latest check still shows, or a
 // recorded decision whose item has left the queue, as an applied change does.
@@ -537,7 +546,7 @@ const onAccount = (row) => (row.accountName && row.accountName !== row.facilityN
 const findingCell = (row) => `${h(row.title)}<div class="sub one-line">${onAccount(row) ? `${h(onAccount(row))} · ` : ''}${h(row.crmValue)} → ${h(row.siteValue)}</div>`;
 
 const outcomeText = (outcome) => `<span class="outcome">· ${h(outcome)}</span>`;
-const approvedAs = (outcome) => `${badge(STATUS.approved)} ${outcomeText(outcome)}`;
+const approvedAs = (e) => `${badge(onRecommendation(e.approval) ? chosenAs(e.approval, e.kind) : STATUS.approved)} ${outcomeText(e.outcome)}`;
 const statusCell = (e) => {
   if (e.record) return `${badge(chosenAs(e.record, e.kind))} ${outcomeText(e.outcome)}<div class="sub">${h(when(e.record.decidedAt))}</div>`;
   const decided = ['approved', 'rejected', 'unresolved'].includes(e.status);
@@ -612,20 +621,20 @@ function approvedTable(shown) {
     const account = accountCell(group);
     const inTime = [...group.entries].sort((a, b) => a.approval.id - b.approval.id);
     // Changes that reached the CRM are named first.
-    const outcomes = [...tally(inTime, (e) => e.outcome)].sort(([a], [b]) => (b === OUTCOME.applied) - (a === OUTCOME.applied));
+    const outcomes = [...tally([...inTime].sort((a, b) => (b.outcome === OUTCOME.applied) - (a.outcome === OUTCOME.applied)), approvedAs)];
     // A change to the CRM is what the row is named for, when there is one.
     const first = inTime.find((e) => e.approval.changes.length) ?? inTime[0];
     const cells = [
       account.html,
       // One line for each outcome, so a row with both says so.
-      outcomes.map(([outcome, n]) => `<div>${approvedAs(outcome)}${outcomes.length > 1 ? ` <span class="sub">(${n})</span>` : ''}</div>`).join(''),
+      outcomes.map(([label, n]) => `<div>${label}${outcomes.length > 1 ? ` <span class="sub">(${n})</span>` : ''}</div>`).join(''),
       `${h(first.approval.summary)}${inTime.length > 1 ? ` + ${inTime.length - 1} more` : ''}<div class="sub">${plural(inTime.length, 'approval')}</div>`,
       h(when(inTime.at(-1).approval.decidedAt)),
     ];
     const detail = () => queueTable([['Approval', 'c-change'], ['Status', 'c-outcome'], ['Before', ''], ['After', ''], ['Verification', 'c-verify']],
       inTime.map((e) => ({ id: e.id, name: `${e.facilityName}, ${e.title}`, cells: [
         `${h(e.approval.summary)}<div class="sub">${h(e.title)}${e.facilityName !== account.name ? ` · for ${h(e.facilityName)}` : ''}</div><div class="sub">${h(when(e.approval.decidedAt))}</div>`,
-        approvedAs(e.outcome), valueLines(e.approval, 'before'), valueLines(e.approval, 'after'), verification(e.approval),
+        approvedAs(e), valueLines(e.approval, 'before'), valueLines(e.approval, 'after'), verification(e.approval),
       ], detail: () => detailOf(e) })), 'inner');
     return { id: group.id, name: account.name, cells, detail };
   });
@@ -720,7 +729,7 @@ function stepsOf(draft) {
 function noteNeeded(draft, steps) {
   if (steps.some((s) => s.choice === 'unresolved')) return 'required, because something is left unresolved';
   const { recommended } = draft.seen.keep;
-  if (steps.some((s) => (s.choice === 'keep' && s.item.stance === 'change') || (s.item.kind === 'duplicate' && s.choice === 'update' && recommended && recommended !== draft.keep))) return 'required, because a choice goes against a recommendation';
+  if (steps.some((s) => (s.choice === 'keep' && s.item.stance === 'change') || (s.choice === 'same' && s.item.stance === 'different') || (s.item.kind === 'duplicate' && s.choice === 'update' && recommended && recommended !== draft.keep))) return 'required, because a choice goes against a recommendation';
   return '';
 }
 
@@ -747,7 +756,7 @@ function matchHtml(item, draft, facility) {
   const answer = draft.answers[item.accountId];
   const { same, different } = draft.seen.whatIf[item.accountId];
   return `<div class="question">
-    <h5><span>Is ${accountTag(item.accountId, item.accountName)} the same facility as ${h(item.facilityName)}?</span> ${item.match && item.matchOpen ? badge(ACCOUNT_LINK[item.match.kind]) : ''}</h5>
+    <h5><span>Is ${accountTag(item.accountId, item.accountName)} the same facility as ${h(item.facilityName)}?</span> ${item.match && item.matchOpen ? badge(ACCOUNT_LINK[item.match.kind]) : ''}${item.stance === 'different' ? ` ${badge(STANCE.different)}` : ''}</h5>
     ${stateNotes(item)}
     ${evidenceList(null, item.evidence)}
     <div class="ifs">
@@ -756,7 +765,7 @@ function matchHtml(item, draft, facility) {
     </div>
     <div class="opts" role="radiogroup" aria-label="Match answer for ${h(item.accountName)}">
       ${same ? option('answer', facility, item.accountId, 'same', 'Same facility', answer === 'same') : ''}
-      ${option('answer', facility, item.accountId, 'different', 'Different facility', answer === 'different')}
+      ${option('answer', facility, item.accountId, 'different', 'Different facility', answer === 'different', item.stance === 'different' ? 'Recommended' : '')}
       ${option('answer', facility, item.accountId, 'unresolved', 'Leave unresolved', answer === 'unresolved')}
     </div>
   </div>`;
@@ -883,6 +892,7 @@ function newAccountHtml(item) {
 function stepHtml({ item, choice }, draft, steps) {
   const on = item.accountId ? accountTag(item.accountId, item.accountName) : h(item.facilityName);
   if (choice === 'same') return `Record that ${on} is <b>${h(item.facilityName)}</b>. This alone changes nothing in the CRM.`;
+  if (choice === 'different' && item.stance === 'different') return `<b>Approve the recommendation</b> that ${on} is <b>a different facility</b> from ${h(item.facilityName)}. This alone changes nothing in the CRM.`;
   if (choice === 'different') return `Record that ${on} is <b>a different facility</b> from ${h(item.facilityName)}. This alone changes nothing in the CRM.`;
   if (choice === 'unresolved') return `Leave ${item.kind === 'possible_match' ? `the match with ${on}` : `"${h(item.title)}" on ${on}`} <b>unresolved</b>. No CRM change.`;
   if (choice === 'keep') return item.kind === 'duplicate' ? `Leave ${on} as it is. No CRM change.` : `${FIELDS.has(item.kind) ? `Keep the CRM ${h(KIND[item.kind].toLowerCase())} <b>${h(item.crmValue)}</b>` : `Leave "${h(item.title)}" as it is`} on ${on}. No CRM change.`;
@@ -1090,7 +1100,7 @@ function facilityBar(key) {
 }
 
 const earlierNotes = (list) => (list.length
-  ? `<b class="label">Earlier review notes</b><ul class="notes">${list.map((d) => `<li>${badge(DECISION[d.decision])} <span class="sub">${h(when(d.decidedAt))}</span> ${h(d.reason || 'No note was written.')}</li>`).join('')}</ul>` : '');
+  ? `<b class="label">Earlier review notes</b><ul class="notes">${list.map((d) => `<li>${badge(onRecommendation(d) ? chosenAs(d, d.kind) : DECISION[d.decision])} <span class="sub">${h(when(d.decidedAt))}</span> ${h(d.reason || 'No note was written.')}</li>`).join('')}</ul>` : '');
 
 // What went before on an item: a change that failed, a decision that no longer
 // fits, and the notes that were written.
@@ -1108,7 +1118,7 @@ function stateNotes(item) {
 // Why an item is there and exactly what updating does.
 const whyHtml = (item) => `<b class="label">Evidence</b>
   ${evidenceList(item.basis, item.evidence)}
-  <div class="effect"><b>${item.action.type === 'none' ? 'What this means' : `Exactly what "${h(updateLabel(item))}" does`}</b>${h(item.effect)}</div>
+  <div class="effect"><b>${item.action.type === 'none' || item.kind === 'possible_match' ? 'What this means' : `Exactly what "${h(updateLabel(item))}" does`}</b>${h(item.effect)}</div>
   ${item.caveat ? `<div class="caveat">${h(item.caveat)}</div>` : ''}
   ${stateNotes(item)}`;
 
@@ -1122,6 +1132,7 @@ function itemHtml(item) {
       ${whyHtml(item)}
     </div>
     <div><div class="decided">${d ? `<b class="label">Recorded decision</b>${badge(chosenAs(d, item.kind))} ${outcomeText(OUTCOME[d.applyStatus])} <span class="sub">${h(when(d.decidedAt))}</span>
+      ${recommendationNote(d)}
       <div class="reason"><span class="sub">Review note</span><br>${h(d.reason || 'No note was written.')}</div>
       ${stepList(d.steps)}` : ''}
       <button class="btn small" data-act="change-choice" data-key="${h(item.key)}" type="button">Change this choice</button></div></div>
@@ -1142,7 +1153,7 @@ function historyHtml(d) {
     </div>
     <div><div class="decided"><b class="label">Recorded decision</b>${badge(chosenAs(d, d.kind))} ${outcomeText(OUTCOME[d.applyStatus])} <span class="sub">${h(when(d.decidedAt))}</span>
       <div class="reason"><span class="sub">Review note</span><br>${h(d.reason || 'No note was written.')}</div>
-      <div>${h(OUTCOME_NOTE[d.applyStatus])}</div>
+      ${recommendationNote(d) || `<div>${h(OUTCOME_NOTE[d.applyStatus])}</div>`}
       ${d.error ? `<div class="notice bad">${h(d.error)}</div>` : ''}
       ${stepList(d.steps)}
       <div class="sub">CRM: ${h(d.target)}</div>
