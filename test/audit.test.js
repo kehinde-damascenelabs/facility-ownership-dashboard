@@ -35,6 +35,7 @@ test('an inactive account with an outstanding balance is high priority and propo
   assert.equal(finding.priority, 'high');
   assert.equal(state.audit[0], finding, 'and it comes first');
   assert.match(finding.evidence[0].text, /Inactive, and \$300 is still outstanding/);
+  assert.equal(finding.about, 'Verify whether the balance is still owed. The account is Inactive with $300 outstanding.');
   assert.match(finding.confirm, /Billing confirms .* stay as they are/);
   for (const f of state.audit) assert.ok(!('action' in f) && !('fingerprint' in f), 'a finding has nothing to approve');
 });
@@ -51,13 +52,14 @@ test('an active account with no contact is a gap, more pressing when there is mo
     );
     d.contacts.push(person('C-LEFT', 'A-LEFT', 'Gone Now', 'Administrator', { is_active: false }));
   });
-  const nothing = 'No positive lifetime revenue or outstanding balance recorded';
-  assert.deepEqual(['A-EARNS', 'A-OWES', 'A-BOTH', 'A-LEFT', 'A-CREDIT'].map((id) => { const f = of(state, 'missing_contact', id); return [f.title, f.priority, f.reason]; }), [
-    ['Active account with no contact', 'medium', 'Has lifetime revenue'],
-    ['Active account with no contact', 'medium', 'Has an outstanding balance'],
-    ['Active account with no contact', 'medium', 'Has lifetime revenue and an outstanding balance'],
-    ['Active account with no contact', 'low', nothing],
-    ['Active account with no contact', 'low', nothing],
+  const why = (rest, contact = 'no contact') => `Verify who the main contact is. This Active account has ${contact}, ${rest}.`;
+  const nothing = 'and no positive lifetime revenue or outstanding balance recorded';
+  assert.deepEqual(['A-EARNS', 'A-OWES', 'A-BOTH', 'A-LEFT', 'A-CREDIT'].map((id) => { const f = of(state, 'missing_contact', id); return [f.title, f.priority, f.about]; }), [
+    ['Active account with no contact', 'medium', why('but it has lifetime revenue')],
+    ['Active account with no contact', 'medium', why('but it has an outstanding balance')],
+    ['Active account with no contact', 'medium', why('but it has lifetime revenue and an outstanding balance')],
+    ['Active account with no contact', 'low', why(nothing, 'no active contact')],
+    ['Active account with no contact', 'low', why(nothing)],
   ]);
   assert.equal(of(state, 'missing_contact', 'A-EARNS').signal, 'gap');
   assert.match(of(state, 'missing_contact', 'A-LEFT').evidence[0].text, /None of its 1 contact is active/);

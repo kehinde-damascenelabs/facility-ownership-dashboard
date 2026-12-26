@@ -13,6 +13,9 @@
 //   different  the evidence supports ruling this record out as another facility
 //   none    the evidence is not enough for a recommendation; a person decides
 //   wait    cannot be acted on until another item has been applied
+//
+// about is the one line the Review Queue shows: what to decide, then the main
+// evidence. "Confirm" is a recommendation, "Decide" is an open question.
 import { createHash } from 'node:crypto';
 import { signals, conflicts, looksDifferent, linkStrength, describeBasis, evidenceCount } from './link.js';
 import { normStreet, normName, normPhone, normPerson, isPoBox, sameText, distinctivePhrase, tenDigits } from './normalize.js';
@@ -23,7 +26,22 @@ const address = (street, city, state, zip) => `${street}, ${city}, ${state} ${zi
 const accountAddress = (a) => address(a.billing_street, a.billing_city, a.billing_state, a.billing_zip);
 const listingAddress = (l) => address(l.street, l.city, l.state, l.zip);
 const parentLabel = (a) => (a.parent_name || '').replace(/\s*\(Parent Account\)\s*$/, '') || 'no parent';
+const listed = (parts) => (parts.length > 2 ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}` : parts.join(' and '));
 const contactLabel = (c) => `${c.name} (${c.title || 'no title'})`;
+
+// What a match question comes down to. A detail that cannot be compared is only
+// mentioned when nothing that can be compared differs.
+function aboutMatch({ sig, against, different, contested, anchor, sameBareName, samePhone }) {
+  if (different) return 'Confirm whether these are different facilities. The street address, phone, and administrator all differ.';
+  if (contested) return `Decide whether this is a different facility. The record is already linked to ${contested.name}.`;
+  const matches = [sig.address && 'street address', sig.name && 'name', !sig.name && sameBareName && "name (apart from the operator's)", (sig.phone || samePhone) && 'phone', sig.administrator && 'administrator'].filter(Boolean);
+  const differs = [against.address && 'street address', !sig.name && !sameBareName && matches.length > 0 && 'name', against.phone && 'phone', against.administrator && 'administrator'].filter(Boolean);
+  const unknown = [!sig.address && !against.address && 'street address', !sig.phone && !samePhone && !against.phone && 'phone', !sig.administrator && !against.administrator && 'administrator'].filter(Boolean);
+  const verb = (parts, one, many) => `${listed(parts)} ${parts.length > 1 ? many : one}`;
+  const same = matches.length ? `The ${verb(matches, 'matches', 'match')}` : 'Only the city and a similar name match';
+  const rest = differs.length ? `, but the ${verb(differs, 'differs', 'differ')}` : unknown.length ? `, and the ${listed(unknown)} cannot be compared` : '';
+  return `Decide whether ${anchor ? 'this is a second record of the same facility' : 'these are the same facility'}. ${same}${rest}.`;
+}
 
 // The billing rule from the CRM procedure: an account with revenue history AND
 // an unpaid balance must be kept as it is when its facility changes owner.
@@ -354,6 +372,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `parent|${a.account_id}`, kind: 'parent', stance: 'change',
           title: a.parent_id ? 'Filed under a different parent' : 'No parent company',
+          about: `Confirm the parent as ${operator.name}. Its website lists this community, but the CRM has ${a.parent_id ? `it under ${parentLabel(a)}` : 'no parent company'}.`,
           crmValue: parentLabel(a), siteValue: operator.name,
           evidence: [{ tone: 'info', text: `Billing check: lifetime revenue ${money(a.lifetime_revenue)}, unpaid balance ${money(a.outstanding_ar)}. The keep-and-create rule needs both, so this account is updated directly.` }],
           effect: `Set this account's parent to ${operator.name}. The account, its billing history and its contacts stay as they are.`,
@@ -365,6 +384,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `name|${a.account_id}`, kind: 'name', stance: 'change',
           title: row.name.note === 'Different name' ? 'Name differs' : 'Name is written differently',
+          about: `Confirm the ${row.name.note === 'Different name' ? 'name' : 'spelling'} "${listing.name}". The website uses it, but the CRM has "${a.name}".`,
           crmValue: a.name, siteValue: listing.name,
           effect: `Rename this account to "${listing.name}". Nothing else on the account changes.`,
           action: { type: 'update_account', accountId: a.account_id, set: { name: listing.name }, expect: { name: a.name } },
@@ -374,6 +394,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (row.address.result === 'kept') {
         add({
           ...base, key: `address|${a.account_id}`, kind: 'address', stance: 'keep',
+          about: "Confirm keeping the CRM address. It is a billing PO Box, so it should not be replaced by the website's street address.",
           title: 'Address is a billing PO Box', crmValue: row.address.crm, siteValue: row.address.site,
           evidence: [{ tone: 'info', text: 'The CRM has one address field and it is a billing address. A PO Box there is deliberate, so it is not overwritten with the street address.' }],
           effect: 'No CRM change. The billing PO Box is kept.',
@@ -391,6 +412,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           // Same street with a different ZIP or city is a typo. A different
           // street could be a separate billing address, so a person decides.
           stance: row.address.streetSame ? 'change' : 'none',
+          about: row.address.streetSame
+            ? `Confirm the ${listed(row.address.parts)} as ${Object.values(set).join(', ')}. The street matches, but the CRM has ${Object.keys(set).map((k) => a[k] || 'a blank').join(', ')}.`
+            : `Decide whether to use the website's address. ${a.billing_street ? `It has ${listing.street}, but the CRM has ${a.billing_street}, which could be a separate billing address` : `It has ${listing.street}, but the CRM has no street`}.`,
           title: `Address differs (${row.address.parts.join(', ')})`, crmValue: row.address.crm, siteValue: row.address.site,
           evidence: row.address.streetSame ? [] : [{ tone: 'unknown', text: 'The street itself is different. It could be a separate billing address rather than an error.' }],
           effect: `Change ${Object.keys(set).map((k) => k.replace('billing_', '')).join(', ')} to the published value: ${Object.values(set).join(', ')}.`,
@@ -401,6 +425,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (row.phone.result === 'differ') {
         add({
           ...base, key: `phone|${a.account_id}`, kind: 'phone', stance: 'change',
+          about: `Confirm the phone as ${listing.phone}. The website publishes it, but the CRM has ${a.phone || 'none'}.`,
           title: 'Phone differs', crmValue: a.phone || '(none)', siteValue: listing.phone,
           effect: `${a.phone ? `Replace the account phone ${a.phone} with` : 'Set the account phone to'} the published number ${listing.phone}. The previous number stays in this tool's decision history.`,
           caveat: UNVERIFIED_WRITE,
@@ -413,6 +438,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `administrator|${a.account_id}`, kind: 'administrator', stance: 'change',
           title: 'Administrator contact has no title',
+          about: `Confirm ${person.name} as Administrator. The website names them, but their CRM contact has no title.`,
           crmValue: `${person.name} (no title)`, siteValue: `${listing.administrator} (Administrator)`,
           evidence: [{ tone: 'info', text: `${person.name} is already a contact on this account, so no contact is created. Only the title is missing.` }],
           effect: `Set the title of the existing contact ${person.name} to Administrator. No contact is created and nothing else on the contact changes.`,
@@ -425,6 +451,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `administrator|${a.account_id}`, kind: 'administrator', stance: 'change',
           title: existing.length ? 'Administrator differs' : 'Administrator missing',
+          about: `Confirm adding ${listing.administrator} as Administrator. The website names them, but the CRM has ${existing.length ? listed(existing) : 'no Administrator contact'}.`,
           crmValue: existing.length ? `${existing.join(', ')} (Administrator)` : '(no Administrator contact)', siteValue: listing.administrator,
           effect: `Add ${listing.administrator} as a contact with the title Administrator. Existing contacts are not changed${existing.length ? `, including ${existing.join(', ')}, who may no longer hold the role` : ''}.`,
           caveat: UNVERIFIED_WRITE,
@@ -437,6 +464,10 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `care|${a.account_id}`, kind: 'care',
           stance: row.care.result === 'partial' ? 'keep' : single ? 'change' : 'none',
+          about: row.care.result === 'partial' ? `Confirm keeping care type "${a.care_type}". The website lists more offerings, but the CRM holds one value and this is among them.`
+            : single ? `Confirm the care type as "${row.care.mapped[0]}". The website lists "${row.care.site}", but the CRM has ${a.care_type ? `"${a.care_type}"` : 'none'}.`
+              : row.care.result === 'uncertain' ? `Decide what the care type should be. The website lists "${row.care.site}", which has no set CRM equivalent.`
+                : `Decide which care type to record. The website lists several, and the CRM value${a.care_type ? ` "${a.care_type}"` : ''} matches none of them.`,
           title: row.care.result === 'partial' ? 'Website lists more care offerings than the CRM can hold' : 'Care type differs',
           crmValue: row.care.crm, siteValue: row.care.site,
           evidence: row.care.note ? [{ tone: row.care.result === 'partial' ? 'info' : 'unknown', text: `${row.care.note}.` }] : [],
@@ -454,6 +485,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `status|${a.account_id}`, kind: 'status', stance: ownFlag ? 'change' : 'none',
           title: 'Listed on the website, not Active in the CRM',
+          about: ownFlag ? 'Confirm setting this account back to Active. It was flagged when it was missing from the website, and it is listed again.'
+            : `Decide whether this account should be Active. The website lists the community, but the CRM says ${a.status || 'nothing'} without a reason.`,
           crmValue: a.status, siteValue: 'Listed as a current community',
           evidence: [ownFlag
             ? { tone: 'info', text: 'Its note shows this tool flagged it when it was missing from the website. It is listed now, so the reason for the flag is gone.' }
@@ -481,6 +514,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (primary && primary.a.parent_id === operatorParentId) {
         add({
           ...common, stance: 'change',
+          about: `Confirm linking this account to ${primary.a.name} (${primary.a.account_id}). Its revenue history and unpaid balance of ${money(a.outstanding_ar)} mean it is kept as it is.`,
           evidence: [billing, { tone: 'agree', text: `An account for this community already exists under ${operator.name}: ${primary.a.name} (${primary.a.account_id}). Nothing is created.` }],
           effect: `Set chow_current_account on this account to ${primary.a.account_id} (${primary.a.name}). This account keeps its parent (${parentLabel(a)}), its status and its billing history. No account is created, because the one under ${operator.name} already exists.`,
           action: { type: 'update_account', accountId: a.account_id, set: { chow_current_account: primary.a.account_id }, expect: { chow_current_account: '', parent_id: a.parent_id }, requireBillingHold: true },
@@ -491,6 +525,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       if (primary) {
         add({
           ...common, stance: 'wait',
+          about: `Waiting for the parent of ${primary.a.name} to be corrected. This account is kept for its unpaid balance and then links to it.`,
           evidence: [billing],
           waitingOn: `Waiting for the parent of ${primary.a.name} (${primary.a.account_id}) to be corrected. That record then becomes the account this one points to.`,
           blockedBy: `parent|${primary.a.account_id}`,
@@ -506,6 +541,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       const alsoKept = held.filter((x) => x !== r).map((x) => x.a.account_id).sort();
       add({
         ...common, stance: 'change',
+        about: `Confirm the ownership change to ${operator.name}. Revenue history and an unpaid balance of ${money(a.outstanding_ar)} mean this account is kept and a new one is created.`,
         evidence: [
           billing,
           { tone: 'info', text: `The published phone (${listing.phone || 'none published'}) goes on the new account. This account keeps its own phone (${a.phone || 'none'}) and its contacts.` },
@@ -531,6 +567,12 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         ...facility, accountId: a.account_id, accountName: a.name, basis: basisOf(r),
         key: `duplicate|${a.account_id}`, kind: 'duplicate',
         stance: proven && !balance && !tie && !survivorIdle && !againstRanking ? 'change' : 'none',
+        about: againstRanking ? 'Decide which record to keep. The one chosen earlier is not the one the evidence ranks first.'
+          : survivorIdle ? `Decide which record to keep. The better match is ${primary.a.status}, and marking the other as a duplicate would leave no Active record.`
+            : balance ? `Decide which record to keep. Both match this community, and the likely duplicate has an unpaid balance of ${money(a.outstanding_ar)}.`
+              : tie ? 'Decide which record to keep. Both match this community equally well.'
+                : proven ? `Confirm which record to keep. Both match this community, but ${primary.a.account_id} matches the website on more details.`
+                  : `Decide whether this is a duplicate. ${describeBasis(r.sig)}, but ${r.sig.name ? 'its street address' : 'its name'} does not.`,
         title: 'Duplicate record', valueLabels: ['This record', 'Record to keep'],
         crmValue: `${a.name} · ${a.phone || 'no phone'}`, siteValue: `${primary.a.name} · ${primary.a.phone || 'no phone'}`,
         evidence: [
@@ -552,6 +594,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...facility, accountId: a.account_id, accountName: a.name, basis: basisOf(r),
           key: `contact_move|${c.contact_id}`, kind: 'contact_move', stance: 'wait',
+          about: `Waiting for the duplicate decision. ${c.name} is a contact only on the likely duplicate and may need to move.`,
           title: 'Contact attached only to the duplicate', valueLabels: ['This record', 'Record to keep'],
           crmValue: contactLabel(c), siteValue: '(not a contact there)',
           waitingOn: `Waiting for the duplicate decision on ${a.name} to be applied.`,
@@ -615,6 +658,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         ...facility, accountId: a.account_id, accountName: a.name, basis: null,
         key: `possible_match|${listing.id}|${a.account_id}`, kind: 'possible_match', stance: different ? 'different' : 'none',
         title,
+        about: aboutMatch({ sig: r.sig, against, different, contested: r.contested, anchor, sameBareName, samePhone: !!tenDigits(listing.phone) && tenDigits(listing.phone) === tenDigits(a.phone) }),
         // Display only, and deliberately not part of `material` below: the
         // label can change (another record gets confirmed) without the
         // question changing, so an answer already given still stands.
@@ -678,6 +722,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `create_account|${listing.id}`, kind: 'create_account', stance: 'change',
+        about: `Confirm creating an account. ${ruledOut.length ? `No CRM record is linked to this community, and ${ruledOut.length > 1 ? `the ${ruledOut.length} possible matches were` : 'the only possible match was'} ruled out` : 'No CRM record in use has its street address or phone, and none in this city has its name or administrator'}.`,
         title: 'No CRM account for this community', crmValue: '(no account)', siteValue: `${listing.name} · ${listingAddress(listing)}`,
         evidence: [
           ruledOut.length
@@ -700,6 +745,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `administrator|new|${listing.id}`, kind: 'administrator', stance: 'wait',
+        about: `Waiting for the new account. ${listing.administrator}, the published administrator, can then be added to it.`,
         title: 'Administrator for the new account', crmValue: '(account not created yet)', siteValue: listing.administrator,
         waitingOn: 'Waiting for the new account to be created.',
         blockedBy: `parent|${held[0].a.account_id}`,
@@ -739,6 +785,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         facilityPlace: `${survivor.billing_city}, ${survivor.billing_state}`, listingId: home?.listingId ?? null,
         accountId: a.account_id, accountName: a.name, basis: `This record is marked as a duplicate of ${survivor.name}.`,
         key: `contact_move|${c.contact_id}`, kind: 'contact_move', stance: 'change',
+        about: `Confirm moving ${c.name} to ${survivor.name}. They are a contact only on the record marked as its duplicate.`,
         title: 'Contact attached only to the duplicate', valueLabels: ['Duplicate record', 'Record that was kept'],
         crmValue: contactLabel(c), siteValue: '(not a contact there)',
         evidence: [{ tone: 'info', text: 'The duplicate is Inactive. A contact left on it is easy to miss; moving it keeps the person and their details with the active record.' }],
@@ -760,6 +807,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       facilityKey: home.listingId, facilityName: home.listingName, facilityPlace: `${survivor.billing_city}, ${survivor.billing_state}`, listingId: home.listingId,
       accountId: a.account_id, accountName: a.name, basis: `This account is kept for billing and points to ${target.name} (${target.account_id}).`,
       key: `parent|${a.account_id}`, kind: 'parent', stance: 'change',
+      about: `Confirm pointing this account to ${survivor.name} (${survivor.account_id}). The account it points to now was marked as a duplicate.`,
       title: 'Kept account points to a duplicate', valueLabels: ['Points to now', 'Record that was kept'],
       crmValue: `${target.name} (${target.account_id})`, siteValue: `${survivor.name} (${survivor.account_id})`,
       evidence: [{ tone: 'info', text: `${target.name} (${target.account_id}) is marked as a duplicate of ${survivor.name} (${survivor.account_id}), so it is no longer the current account.` }],
@@ -786,6 +834,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       add({
         ...facility, key: `not_listed|${a.account_id}`, kind: 'not_listed', stance: settleFirst ? 'none' : 'change',
         title: 'Under this operator in the CRM, not on its website',
+        about: settleFirst
+          ? `Decide whether to flag this account for review. It is not on the ${operator.name} website, and another operator has a record at its address.`
+          : `Confirm flagging this account for review. The CRM has it under ${operator.name}, but the website does not list it.`,
         crmValue: `${parentLabel(a)} · ${a.status}`, siteValue: '(no listing)',
         evidence: [
           info?.link === 'ruled_out'
@@ -807,6 +858,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       const people = contactsOf(s.account_id);
       add({
         ...facility, key: `possible_successor|${a.account_id}|${s.account_id}`, kind: 'possible_successor', stance: 'none',
+        about: `Decide whether ${s.parent_id ? parentLabel(s) : 'another operator'} now runs this facility. Its record ${s.name} has the same street address, but the name and phone differ.`,
         title: 'Another operator has a record at this address', valueLabels: ['This record', 'Other record'],
         crmValue: `${a.name} · ${parentLabel(a)} · ${a.phone || 'no phone'}`, siteValue: `${s.name} · ${parentLabel(s)} · ${s.phone || 'no phone'}`,
         evidence: [

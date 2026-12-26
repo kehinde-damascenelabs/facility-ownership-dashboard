@@ -726,3 +726,44 @@ test('a shared address is never recommended as a different facility, whatever el
   assert.equal(item.stance, 'none');
   assert.ok(tones(item).some((t) => /^agree: Street address matches/.test(t)));
 });
+
+// ---- the line the queue shows for each finding ----
+
+test('every finding says in one line what to decide and why, and the line is not part of its fingerprint', () => {
+  const ev = run();
+  const opens = { change: /^Confirm /, keep: /^Confirm keeping /, different: /^Confirm whether /, none: /^Decide (whether|which|what) /, wait: /^Waiting for / };
+  for (const item of ev.items) {
+    assert.match(item.about, opens[item.stance], item.key);
+    assert.match(item.about, /^[^\n]+\. [^\n]+\.$/, `${item.key}: what to do, then why`);
+    assert.doesNotMatch(item.about, /undefined|null|\[object/, item.key);
+    assert.ok(item.about.length <= 190, `${item.key}: ${item.about.length} characters`);
+  }
+});
+
+test('a match question names what matches, what differs and what cannot be compared', () => {
+  const union = (change) => get(run((d) => change?.(d.accounts.find((a) => a.account_id === 'A-UNION'), d)), UNION).about;
+  assert.equal(union(), 'Confirm whether these are different facilities. The street address, phone, and administrator all differ.');
+  assert.equal(union((a) => { a.phone = ''; }), 'Decide whether these are the same facility. Only the city and a similar name match, but the street address and administrator differ.');
+  assert.equal(union((a, d) => { Object.assign(a, { phone: '', billing_street: 'PO Box 1' }); d.contacts = []; }), 'Decide whether these are the same facility. Only the city and a similar name match, and the street address, phone, and administrator cannot be compared.');
+  assert.match(union((a) => { a.phone = '+1 (555) 010-0008 ext. 2'; }), /The phone matches, but the street address, name, and administrator differ\.$/);
+  assert.equal(get(run(), 'possible_match|bellhaven-of-port-clinton|A-PC-OLD').about, 'Decide whether this is a second record of the same facility. The street address matches, but the name and phone differ.');
+});
+
+test('the line carries the values and the reason behind each kind of finding', () => {
+  const ev = run();
+  assert.match(get(ev, 'parent|A-LIMA').about, /Its website lists this community, but the CRM has it under Harborview Care Group\.$/);
+  assert.match(get(ev, 'phone|A-LIMA').about, /\(555\) 010-0002.*the CRM has \(555\) 020-0002\.$/);
+  assert.match(get(ev, 'administrator|A-LIMA').about, /adding Lia New as Administrator.*the CRM has Lou Old\.$/);
+  assert.match(get(ev, 'parent|A-TIFFIN').about, /unpaid balance of \$9,100 mean this account is kept and a new one is created\.$/);
+  assert.match(get(ev, 'address|A-ASH').about, /^Confirm keeping the CRM address\. It is a billing PO Box/);
+  assert.match(get(ev, 'duplicate|A-OWO-2').about, /^Confirm which record to keep\..*A-OWO-1 matches the website on more details\.$/);
+  assert.match(get(ev, 'create_account|bellhaven-of-batavia').about, /^Confirm creating an account\. No CRM record in use/);
+  const ruledOut = run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: '' }]]));
+  assert.match(get(ruledOut, 'create_account|bellhaven-at-union-square').about, /the only possible match was ruled out\.$/);
+  const zip = run((d) => { d.accounts.find((a) => a.account_id === 'A-GOSHEN').billing_zip = '46100'; });
+  assert.equal(get(zip, 'address|A-GOSHEN').about, 'Confirm the ZIP as 46001. The street matches, but the CRM has 46100.');
+  const blank = run((d) => { Object.assign(d.accounts.find((a) => a.account_id === 'A-GOSHEN'), { phone: '', parent_id: '', status: 'Inactive' }); });
+  assert.match(get(blank, 'phone|A-GOSHEN').about, /but the CRM has none\.$/);
+  assert.match(get(blank, 'parent|A-GOSHEN').about, /but the CRM has no parent company\.$/);
+  assert.match(get(blank, 'status|A-GOSHEN').about, /^Decide whether this account should be Active\..*the CRM says Inactive without a reason\.$/);
+});

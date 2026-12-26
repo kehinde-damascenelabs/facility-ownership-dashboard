@@ -35,7 +35,7 @@ export function auditCrm({ accounts, contacts, items }) {
   const add = (kind, account, finding) => {
     const identityOpen = ['unconfirmed', 'unverified', 'successor'].includes(account.link);
     findings.push({
-      key: `audit|${kind}|${account.account_id}`, kind, title: finding.title, priority: finding.priority, reason: finding.reason ?? null, signal: finding.signal,
+      key: `audit|${kind}|${account.account_id}`, kind, title: finding.title, about: finding.about, priority: finding.priority, signal: finding.signal,
       accountIds: [account.account_id],
       evidence: [...finding.evidence, ...(identityOpen ? [{ tone: 'unknown', text: 'Which facility this account stands for is an open question in source reconciliation. Settle that first.' }] : [])],
       confirm: finding.confirm,
@@ -55,6 +55,7 @@ export function auditCrm({ accounts, contacts, items }) {
 
     if (inactive && balance) {
       add('inactive_balance', a, {
+        about: `Verify whether the balance is still owed. The account is Inactive with ${money(a.outstanding_ar)} outstanding.`,
         title: 'Inactive with an outstanding balance', priority: 'high', signal: 'conflict',
         evidence: [{ tone: 'differ', text: `The CRM status is Inactive, and ${money(a.outstanding_ar)} is still outstanding.` }, billing],
         confirm: 'Billing confirms whether the balance is still owed, and the account owner confirms whether the facility closed. Until then the parent, status, balances and contacts stay as they are.',
@@ -64,8 +65,9 @@ export function auditCrm({ accounts, contacts, items }) {
     if (a.status === 'Active' && !people.length && !retired && a.role !== 'kept for billing' && !asked.has(`administrator|${a.account_id}`)) {
       const former = allContactsOf.get(a.account_id)?.length ?? 0;
       add('missing_contact', a, {
+        // The second half is why the finding has the priority it has.
+        about: `Verify who the main contact is. This Active account has ${former ? 'no active contact' : 'no contact'}, ${involved.length ? `but it has ${involved.join(' and ')}` : 'and no positive lifetime revenue or outstanding balance recorded'}.`,
         title: 'Active account with no contact', priority: involved.length ? 'medium' : 'low', signal: 'gap',
-        reason: involved.length ? `Has ${involved.join(' and ')}` : 'No positive lifetime revenue or outstanding balance recorded',
         evidence: [{ tone: 'unknown', text: former ? `None of its ${plural(former, 'contact')} is active.` : 'The CRM lists no contact for this account.' }, billing],
         confirm: 'The account owner supplies the current administrator or main contact.',
       });

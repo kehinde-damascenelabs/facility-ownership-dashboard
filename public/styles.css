@@ -64,6 +64,8 @@ button { cursor: pointer; }
 .source { color: var(--muted); font-size: 12.5px; }
 .linkish { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .about + .about { margin-top: 8px; }
+.about .lines { margin: 4px 0 0; padding: 0; list-style: none; }
+.about .lines li + li { margin-top: 4px; }
 .finding { padding: 10px 0; font-size: 13px; }
 .finding + .finding { border-top: 1px solid var(--line-soft); }
 .count.hot { background: var(--warn-bg); color: var(--warn); }
@@ -125,6 +127,10 @@ table.queue col.c-finding { width: 30%; }
 table.queue col.c-status { width: 22%; }
 table.queue col.c-account { width: 28%; }
 table.queue col.c-date { width: 16%; }
+/* The About lines are the longest text in this table, so they get the room. */
+table.facilities col.c-facility { width: 19%; }
+table.facilities col.c-account { width: 23%; }
+table.facilities col.c-status { width: 15%; }
 table.queue col.c-change { width: 18%; }
 table.queue col.c-outcome { width: 17%; }
 table.queue col.c-verify { width: 25%; }

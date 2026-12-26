@@ -976,6 +976,14 @@ const RANK = (entries) => {
   return has('high') ? 0 : entries.some(needsDecision) ? 1 : has('medium') ? 2 : has('low') ? 3 : 4;
 };
 
+// One line for each finding. Until it is settled the line says what to decide or
+// verify, and why. After that it says what was found and what came of it.
+const aboutLine = (e) => (e.audit ? e.audit.about
+  : e.record || ['approved', 'rejected'].includes(e.status) ? `${e.title}: ${chosenAs(e.record ?? e.decision, e.kind)[0]} · ${e.outcome}`
+    : `${e.status === 'apply_failed' ? 'The last attempt did not complete. ' : ''}${e.about}`);
+// Findings that come down to the same line, as three records at one address can, share it.
+const aboutLines = (list) => `<ul class="lines">${[...tally(list, aboutLine)].map(([line, n]) => `<li>${h(line)}${n > 1 ? ` <span class="sub">(${n} records)</span>` : ''}</li>`).join('')}</ul>`;
+
 // All items, Needs decision, Needs verification and Unresolved: one row for each facility. A row
 // opens the whole review of that facility, whichever view it is opened from.
 function facilityTable(view, shown) {
@@ -988,9 +996,9 @@ function facilityTable(view, shown) {
     const own = entries.filter((e) => !e.audit);
     const priority = ['high', 'medium', 'low'].find((p) => verify.some((e) => e.audit.priority === p));
     const account = facility.startsWith('account:') ? S.accounts.find((a) => a.account_id === facility.slice(8)) : null;
-    // One line for each different finding, with the reason for its priority where it has one.
-    const summaries = [...new Set(verify.map((e) => [e.title, e.audit.reason].filter(Boolean).join(' · ')))];
-    const titles = (list) => h([...new Set(list.map((e) => e.title))].join(' · '));
+    // What is still open comes first; what is settled is named only when nothing is.
+    const live = own.filter((e) => e.item && ['unresolved', 'waiting'].includes(e.status));
+    const about = [open, live, own].find((list) => list.length) ?? [];
     const others = [...tally(own.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
     const records = own.length ? S.comparisons[facility]?.records.map((r) => r.account) ?? [] : [];
     const beside = own.length ? S.accounts.filter((a) => a.facilityKey === facility) : [];
@@ -1001,7 +1009,7 @@ function facilityTable(view, shown) {
         `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div><div class="sub">${!account ? `Listing ${h(facility)}` : scope().source && related(account) ? 'CRM account, not on the website' : `CRM account · ${h(parentOf(account) || 'No parent company')}`}</div>`,
         ids.map((id) => `<div>${accountTag(id)}</div>`).join('') || '<span class="sub">No CRM account</span>',
         `${own.length ? `<div>${badge(open.length ? [plural(open.length, 'open choice'), 'warn'] : ['None to decide', 'muted'])}</div>` : ''}${verify.length ? `<div>${badge([`${verify.length} to verify`, 'info'])} ${badge(PRIORITY[priority])}</div>` : ''}<div class="sub">${h(others)}</div>`,
-        `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}<div class="clamp">${titles(open.length ? open : own)}</div></div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}${summaries.map((s) => `<div>${h(s)}</div>`).join('')}</div>` : ''}`,
+        `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}${aboutLines(about)}</div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}${aboutLines(verify)}</div>` : ''}`,
       ],
       // Opened from Needs verification, what there is to verify comes first.
       detail: () => `${view === 'verify' ? auditHtml(facility) : ''}${hasReview(facility) ? reviewHtml(facility) : `<div class="facility-bar"><span class="spacer"></span><button class="btn small" data-act="open-compare" data-kind="accounts" data-id="${h(entries[0].accountId)}" type="button">View CRM record</button></div>`}${view === 'verify' ? '' : auditHtml(facility)}`,
@@ -1009,7 +1017,7 @@ function facilityTable(view, shown) {
   });
   return {
     count: countText(view, rows.length, shown.length),
-    html: queueTable([['Facility', 'c-facility'], ['CRM accounts', 'c-account'], ['Status', 'c-status'], ['About', '']], rows, 'grouped'),
+    html: queueTable([['Facility', 'c-facility'], ['CRM accounts', 'c-account'], ['Status', 'c-status'], ['About', '']], rows, 'grouped facilities'),
   };
 }
 
