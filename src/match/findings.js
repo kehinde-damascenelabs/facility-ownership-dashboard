@@ -10,7 +10,9 @@
 // stance is the tool's own position on an item:
 //   change  the evidence supports the proposed change
 //   keep    a real difference, but the CRM value should stay
-//   different  the evidence supports ruling this record out as another facility
+//   different  the evidence supports ruling this record out as another facility.
+//              It is only an item once a reviewer has answered about the record.
+//              Until then the record is ruled out here and listed in ruledOut.
 //   none    the evidence is not enough for a recommendation; a person decides
 //   wait    cannot be acted on until another item has been applied
 //
@@ -158,7 +160,8 @@ function operatorMention(account, siteContext) {
   return null;
 }
 
-// identity: the reviewer's rulings on candidates, by "listing|account".
+// identity: the reviewer's rulings on candidates, by "listing|account": 'same',
+// 'different', or 'unresolved' for one that stays with the reviewer.
 // keep: the record the reviewer chose to keep where a listing has several, by listing.
 export function evaluate({ operator, listings, accounts, contacts, siteContext = [], identity = new Map(), keep = new Map() }) {
   const operatorParents = accounts.filter((a) => a.name === operator.crmParentName);
@@ -184,6 +187,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   const active = facilities.filter((a) => !isRetired(a));
 
   const items = [];
+  // Records the evidence alone rules out. A matching result, so nobody is asked.
+  const ruledOutRecords = [];
   const accountInfo = new Map();
   const listingInfo = [];
   const comparisons = {};
@@ -194,9 +199,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     const current = accountInfo.get(accountId);
     if (!current || LINK_RANK[info.link] > LINK_RANK[current.link]) accountInfo.set(accountId, info);
   };
-  const add = (item) => {
+  const add = (item, list = items) => {
     const { material, ...rest } = item;
-    items.push({ evidence: [], caveat: null, waitingOn: null, blockedBy: null, valueLabels: ['CRM', 'Website'], ...rest, fingerprint: fingerprint(material) });
+    list.push({ evidence: [], caveat: null, waitingOn: null, blockedBy: null, valueLabels: ['CRM', 'Website'], ...rest, fingerprint: fingerprint(material) });
   };
 
   const score = (r) => evidenceCount(r.sig);
@@ -297,12 +302,16 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     }
   });
   // 2d. A reviewer's ruling on a candidate replaces the missing evidence.
-  //     "Same facility" is not accepted for a contested record.
+  //     "Same facility" is not accepted for a contested record. A clear mismatch
+  //     that no reviewer has answered about is ruled out by the evidence itself.
   tables.forEach((rows, index) => {
     for (const r of rows) {
       if (r.strength !== 'candidate') continue;
       r.candidate = true;
-      const ruling = identity.get(`${listings[index].id}|${r.a.account_id}`);
+      const people = contactsOf(r.a.account_id);
+      r.against = conflicts(listings[index], r.a, people);
+      r.different = !!r.similarName && !r.contested && looksDifferent(r.sig, r.against);
+      const ruling = identity.get(`${listings[index].id}|${r.a.account_id}`) ?? (r.different ? { ruling: 'different', reason: '', at: null, automatic: true } : null);
       if (ruling?.ruling === 'same' && !r.contested) { r.strength = 'linked'; r.confirmed = ruling; }
       if (ruling?.ruling === 'different') { r.strength = 'ruled_out'; r.ruledOut = ruling; }
     }
@@ -336,8 +345,9 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     const basisOf = (r) => (r.confirmed
       ? `Confirmed as this community by the reviewer${r.confirmed.reason ? `: ${r.confirmed.reason}` : '.'}`
       : `${describeBasis(r.sig, { nameWritten: r.sig.name && !sameText(listing.name, r.a.name) })}.`);
+    const ruledOutRole = (r) => (r.ruledOut.automatic ? 'ruled out automatically' : 'ruled out');
     const candidateBasis = (r) => (r.contested ? `${describeBasis(r.sig)}, but it is already linked to ${r.contested.name}.`
-      : r.similarName ? 'Similar name in the same city. Nothing else matches.'
+      : r.similarName ? `Similar name in the same city${r.different ? ', but the street address, phone, and administrator all differ.' : '. Nothing else matches.'}`
         : `${describeBasis(r.sig)}; nothing else does.`);
 
     comparisons[listing.id] = {
@@ -349,7 +359,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         return {
           account: r.a,
           contacts: contactsOf(r.a.account_id),
-          role: held.includes(r) ? 'kept for billing' : r === primary ? 'linked' : extras.includes(r) ? 'duplicate' : r.strength === 'ruled_out' ? 'ruled out' : match.role,
+          role: held.includes(r) ? 'kept for billing' : r === primary ? 'linked' : extras.includes(r) ? 'duplicate' : r.strength === 'ruled_out' ? ruledOutRole(r) : match.role,
           ...(match ? { match } : {}),
           basis: r.strength === 'linked' ? basisOf(r) : candidateBasis(r),
           fields: compareFields(listing, r.a, contactsOf(r.a.account_id), operator, operatorParentId),
@@ -619,7 +629,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       // own confirmed account, hence the "other than this one".
       const match = matchStatus(r, [primary, ...held].find((x) => x && x !== r) ?? null);
       if (r.strength === 'candidate') note(a.account_id, { link: match.kind, role: match.role, listingId: listing.id, listingName: listing.name, match });
-      if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: 'ruled out', listingId: listing.id, listingName: listing.name, shared: sharedWith(r), ruledOutReason: r.ruledOut.reason });
+      if (r.strength === 'ruled_out') note(a.account_id, { link: 'ruled_out', role: ruledOutRole(r), listingId: listing.id, listingName: listing.name, shared: sharedWith(r), ruledOutReason: r.ruledOut.reason });
       const people = contactsOf(a.account_id);
       // A sentence about the record's current parent is only context when that parent is another operator.
       const mention = a.parent_id === operatorParentId ? null : operatorMention(a, siteContext);
@@ -647,8 +657,8 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
             : r.sig.phone ? 'Record with the published phone number'
               : r.sig.administrator ? 'Record that lists the published administrator'
                 : 'Similarly named record in the same city';
-      const against = conflicts(listing, a, people);
-      const different = !!r.similarName && !r.contested && looksDifferent(r.sig, against);
+      const { against, different } = r;
+      const automatic = !!r.ruledOut?.automatic;
       // A detail that is missing or only written differently is shown as unknown, not as a difference.
       const apart = (field) => (against[field] ? 'differ' : 'unknown');
       const contested = r.contested
@@ -673,7 +683,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         identityEvidence: { address: r.sig.address, name: r.sig.name, phone: r.sig.phone, administrator: r.sig.administrator, against: different },
         evidence: [
           ...(contested ? [contested] : []),
-          ...(different ? [{ tone: 'differ', text: `Recommended answer: Different facility. Only a similar name in the same city brought this record up. The street address, phone number and administrator are known on both sides, and all three differ.` }] : []),
+          ...(different ? [{ tone: 'differ', text: `${automatic ? 'Ruled out as a different facility.' : 'Recommended answer: Different facility.'} Only a similar name in the same city brought this record up. The street address, phone number and administrator are known on both sides, and all three differ.` }] : []),
           r.sig.address
             ? { tone: 'agree', text: 'Street address matches the website.' }
             : { tone: apart('address'), text: `${isPoBox(a.billing_street) || !a.billing_street ? 'Street address cannot be compared' : 'Street address differs'}: the CRM has ${a.billing_street || 'none'}, the website has ${listing.street}. ${where}` },
@@ -706,7 +716,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           : `${different ? 'The tool recommends "Different facility". ' : ''}No CRM change either way. "Same facility" records your confirmation that this is ${listing.name}; ${anchor ? 'it is then proposed as a duplicate of that record, as its own choice' : 'its corrections are then proposed, each as its own choice'}. "Different facility" records that it is another one and leaves it untouched${anchor ? '' : '; once every candidate is ruled out, a new account is proposed'}.`,
         action: r.contested ? { type: 'none' } : { type: 'confirm_identity', listingId: listing.id, accountId: a.account_id },
         material: ['possible_match', listing.id, a.account_id, r.sig, !!r.similarName, a.name, a.parent_id, a.phone, a.care_type, listing.name, listingAddress(listing), people.map((c) => c.name).sort(), sameBareName, ...(r.contested ? ['contested', r.contested.id] : []), ...(different ? ['different'] : [])],
-      });
+      }, automatic ? ruledOutRecords : items);
     }
 
     // 5. No account at all: propose one, unless a candidate is still open.
@@ -722,13 +732,15 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
       add({
         ...facility, accountId: null, accountName: null, basis: null,
         key: `create_account|${listing.id}`, kind: 'create_account', stance: 'change',
-        about: `Confirm creating an account. ${ruledOut.length ? `No CRM record is linked to this community, and ${ruledOut.length > 1 ? `the ${ruledOut.length} possible matches were` : 'the only possible match was'} ruled out` : 'No CRM record in use has its street address or phone, and none in this city has its name or administrator'}.`,
+        about: `Confirm creating an account. ${ruledOut.length ? `No CRM record is linked to this community, and ${ruledOut.length > 1 ? `the ${ruledOut.length} possible matches were` : 'the only possible match was'} ruled out${ruledOut.every((r) => r.ruledOut.automatic) ? ' because the street address, phone, and administrator all differ' : ''}` : 'No CRM record in use has its street address or phone, and none in this city has its name or administrator'}.`,
         title: 'No CRM account for this community', crmValue: '(no account)', siteValue: `${listing.name} · ${listingAddress(listing)}`,
         evidence: [
           ruledOut.length
-            ? { tone: 'differ', text: `No CRM record is linked to this community. Every record that had something in common with it was ruled out by the reviewer (${ruledOut.length} below).` }
+            ? { tone: 'differ', text: `No CRM record is linked to this community. Every record that had something in common with it was ruled out by ${[ruledOut.some((r) => r.ruledOut.automatic) && 'the evidence', ruledOut.some((r) => !r.ruledOut.automatic) && 'the reviewer'].filter(Boolean).join(' or ')} (${ruledOut.length} below).` }
             : { tone: 'differ', text: 'Nothing in the CRM matches this community: no record in use shares its street address or its phone, and none in this city has its name or lists its administrator.' },
-          ...ruledOut.map((r) => ({ tone: 'info', text: `Ruled out by the reviewer: ${r.a.name}, which ${sharedWith(r)}.${r.ruledOut.reason ? ` ${r.ruledOut.reason}` : ''}` })),
+          ...ruledOut.map((r) => ({ tone: 'info', text: r.ruledOut.automatic
+            ? `Ruled out by the evidence: ${r.a.name}, which ${sharedWith(r)}. Its street address (${r.a.billing_street}), phone (${r.a.phone}) and contacts (${contactsOf(r.a.account_id).map(contactLabel).join('; ')}) all differ from the website's ${listing.street}, ${listing.phone} and ${listing.administrator}. That record is not changed.`
+            : `Ruled out by the reviewer: ${r.a.name}, which ${sharedWith(r)}.${r.ruledOut.reason ? ` ${r.ruledOut.reason}` : ''}` })),
           ...namesakes.map((r) => ({ tone: 'info', text: `"${r.a.name}" in ${r.a.billing_city}, ${r.a.billing_state} has the same name but is in a different city, and neither its address nor its phone matches. It is treated as a different facility and is not changed.` })),
           ...supersededHere.map((a) => ({ tone: 'info', text: `"${a.name}" (${a.account_id}) is at this address but was already settled by an earlier correction and points to another account. It is not reused.` })),
         ],
@@ -840,7 +852,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         crmValue: `${parentLabel(a)} · ${a.status}`, siteValue: '(no listing)',
         evidence: [
           info?.link === 'ruled_out'
-            ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and the reviewer ruled that it is a different facility${info.ruledOutReason ? `: ${info.ruledOutReason}` : '.'}` }
+            ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and ${info.role === 'ruled out automatically' ? 'was ruled out as a different facility because the street address, phone, and administrator all differ' : 'the reviewer ruled that it is a different facility'}${info.ruledOutReason ? `: ${info.ruledOutReason}` : '.'}` }
             : { tone: 'differ', text: `None of the ${listings.length} website listings shares its street address or its phone, and none in its city has its name or names one of its contacts as administrator.` },
           { tone: 'unknown', text: 'A missing listing shows the operator no longer advertises it. It does not show who operates it now, or whether it closed.' },
           ...(hasBillingHold(a) ? [{ tone: 'info', text: `It has lifetime revenue of ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}, so it must not be re-parented or made Inactive.` }] : []),
@@ -885,6 +897,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   return {
     operatorParentId,
     items,
+    ruledOut: ruledOutRecords,
     comparisons,
     listings: listings.map((l, i) => ({ ...l, ...listingInfo[i] })),
     accounts: facilities.map((a) => ({

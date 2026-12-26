@@ -230,7 +230,7 @@ export const LOCAL_ACTIONS = new Set(['none', 'confirm_identity']);
 
 const HANDLERS = {
   update_account: updateAccount,
-  // notAccounts: records the reviewer ruled out. They are not "the account
+  // notAccounts: records that were ruled out. They are not "the account
   // already in the CRM", even if they carry the same name and address.
   create_account: (action, crm, ctx) => findOrCreateAccount(action.account, crm, ctx, { excludeIds: action.notAccounts ?? [] }),
   chow: changeOfOwnership,

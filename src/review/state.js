@@ -88,7 +88,7 @@ export function statusFor(item, decision, target) {
 // memo: an object shared by calls on the same snapshot, so the part that does
 // not depend on any answer is worked out once.
 export function buildState({ operator, snapshot, decisions, target, pending = {}, memo = {} }) {
-  if (!snapshot) return { hasSnapshot: false, items: [], audit: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
+  if (!snapshot) return { hasSnapshot: false, items: [], ruledOut: [], audit: [], listings: [], accounts: [], comparisons: {}, counts: emptyCounts(), history: decisions.map((d) => historyRow(d, target)).reverse() };
   // Decisions made against this CRM come first. One made against another CRM
   // is only shown as history on an item that has no decision here.
   const latest = latestByKey(decisions.filter((d) => !target || d.target === target));
@@ -105,18 +105,23 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
   const input = { operator, listings: snapshot.listings, accounts: snapshot.accounts, contacts: snapshot.contacts, siteContext: snapshot.siteContext };
 
   // First pass without reviewer rulings, to learn which rulings still apply.
+  // It also rules out the clear mismatches. A saved answer comes before that: one
+  // that still holds is used, and a record that was called the same facility, or left
+  // unresolved, goes back to the reviewer instead of being settled over their answer.
   const base = (memo.base ??= evaluate(input));
   const identity = new Map();
-  for (const item of base.items) {
+  const clear = new Set(base.ruledOut);
+  for (const item of [...base.items, ...clear]) {
     if (item.kind !== 'possible_match') continue;
     const d = latest.get(item.key);
-    if (!d || !rulingOf(d) || (target && d.target !== target)) continue;
-    if (d.fingerprint !== item.fingerprint && !rulingHolds(item, d)) continue;
-    identity.set(`${item.listingId}|${item.accountId}`, { ruling: rulingOf(d), reason: d.reason, at: d.decided_at });
+    if (!d || (target && d.target !== target)) continue;
+    const ruling = rulingOf(d);
+    const pair = `${item.listingId}|${item.accountId}`;
+    if (ruling && (d.fingerprint === item.fingerprint || rulingHolds(item, d))) identity.set(pair, { ruling, reason: d.reason, at: d.decided_at });
+    else if (clear.has(item) && ruling !== 'different') identity.set(pair, { ruling: 'unresolved' });
   }
   for (const [pair, answer] of pending.identity ?? []) {
-    if (answer === 'unresolved') identity.delete(pair);
-    else identity.set(pair, { ruling: answer, reason: '', at: null });
+    identity.set(pair, { ruling: answer, reason: '', at: null });
   }
   // The record a reviewer chose to keep is remembered, so a choice that did not
   // complete is still the one offered. The latest submission on it counts.
@@ -136,7 +141,7 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
   // ruled out for a listing stays with that listing, so answering "different
   // facility" never moves work to another row.
   const homes = new Map();
-  for (const { kind, listingId, accountId } of [...base.items, ...decisions.map((d) => d.item)]) {
+  for (const { kind, listingId, accountId } of [...base.items, ...base.ruledOut, ...decisions.map((d) => d.item)]) {
     if (kind === 'possible_match' && !homes.has(`account:${accountId}`)) homes.set(`account:${accountId}`, listingId);
   }
   const listed = new Map(snapshot.listings.map((l) => [l.id, l]));
@@ -190,6 +195,9 @@ export function buildState({ operator, snapshot, decisions, target, pending = {}
     snapshotAt: snapshot.takenAt,
     siteChecks: snapshot.siteChecks,
     items,
+    // Matching results to show beside a facility. They are not items: there is no
+    // decision to make about them, and none is counted or saved.
+    ruledOut: evaluation.ruledOut.map((r) => ({ ...r, ...reviewOf(r) })),
     listings: evaluation.listings.map((l) => ({ ...l, review: facilityState(l.id) })),
     accounts: evaluation.accounts.map((a) => ({ ...a, scopes: scopesOf(a), review: facilityState(a.facilityKey ?? a.listingId ?? `account:${a.account_id}`) })),
     comparisons: evaluation.comparisons,

@@ -39,6 +39,7 @@ const ACCOUNT_LINK = {
   legacy: ['Legacy account', 'muted', 'Kept for billing history and outstanding balances. The linked account reflects the current operator.'],
   duplicate: ['Duplicate', 'muted', 'Marked as a duplicate. The linked account is the one kept for current use.'],
   ruled_out: ['Ruled out by reviewer', 'muted', 'A reviewer decided this account is a different facility from the listing it shares details with.'],
+  ruled_out_automatically: ['Ruled out automatically', 'muted', 'Only a similar name in the same city ties this account to a website listing, and its street address, phone and administrator all differ. It is treated as a different facility.'],
   unrelated: ['Not related', 'muted', "Nothing ties this account to a facility on the operator's website."],
 };
 // The same idea from the website's side, for the CRM link column on Source Listings.
@@ -54,7 +55,7 @@ const RECORD_ROLE = {
   linked: [ACCOUNT_LINK.linked, ''],
   'kept for billing': [ACCOUNT_LINK.linked, 'Kept for billing: it has lifetime revenue and an outstanding balance'],
   duplicate: [ACCOUNT_LINK.linked, 'Possible duplicate: a second record for this listing, not yet marked'],
-  'ruled out': [ACCOUNT_LINK.ruled_out, ''],
+  'ruled out': [ACCOUNT_LINK.ruled_out, ''], 'ruled out automatically': [ACCOUNT_LINK.ruled_out_automatically, ''],
   'unconfirmed match': [ACCOUNT_LINK.unconfirmed, ''], 'relationship unverified': [ACCOUNT_LINK.unverified, ''],
 };
 const roleOf = (record) => RECORD_ROLE[record.role] ?? [[record.role, 'muted'], ''];
@@ -362,7 +363,8 @@ const reviewCell = (a) => {
   const elsewhere = !scope().source && related(a) ? `<div class="sub">Compared with a website under ${h(S.operator.name)}</div>` : '';
   return `${badge(reviewOf(a))}${n ? `<div class="sub">${plural(n, 'finding')} to verify</div>` : ''}${elsewhere}`;
 };
-const linkOf = (a) => (related(a) ? ACCOUNT_LINK[a.link] : NO_SOURCE);
+const accountLink = (a) => ACCOUNT_LINK[a.role === 'ruled out automatically' ? 'ruled_out_automatically' : a.link];
+const linkOf = (a) => (related(a) ? accountLink(a) : NO_SOURCE);
 
 function accountsTab() {
   const { source } = scope();
@@ -752,6 +754,14 @@ function opened(list) {
   return `${now.length ? `<ul>${now.map(line).join('')}</ul>` : ''}${then.length ? `<div class="sub">And after that, in the same submission:</div><ul>${then.map(line).join('')}</ul>` : ''}${later.length ? `<div class="sub">Only later:</div><ul>${later.map(line).join('')}</ul>` : ''}`;
 }
 
+// The records the evidence ruled out for a facility: a result to read, with nothing to answer.
+const ruledOutHtml = (facility) => S.ruledOut.filter((r) => r.reviewKey === facility).map((r) => `<div class="question">
+  <h5><span>${accountTag(r.accountId, r.accountName)} is a different facility from ${h(r.facilityName)}</span> ${badge(ACCOUNT_LINK.ruled_out_automatically)}</h5>
+  <p class="sub">Settled by the evidence, so there is nothing to decide here. This CRM record is not changed.</p>
+  ${evidenceList(null, r.evidence)}
+  ${earlierNotes(S.history.filter((d) => d.key === r.key))}
+</div>`).join('');
+
 function matchHtml(item, draft, facility) {
   const answer = draft.answers[item.accountId];
   const { same, different } = draft.seen.whatIf[item.accountId];
@@ -931,6 +941,7 @@ function reviewHtml(facility) {
   return `${facilityBar(facility)}<div class="review">
     ${comparison && comparison.records.length ? `<b class="label evidence">Evidence: the website listing beside each CRM record</b>${comparisonTable(comparison, null)}` : ''}
     ${draft.notice ? `<div class="notice">${h(draft.notice)}</div>` : ''}
+    ${ruledOutHtml(facility)}
     ${matches.map((i) => matchHtml(i, draft, facility)).join('')}
     ${duplicates.length ? keepHtml(duplicates, draft, facility) : ''}
     ${fields.length ? `<div class="question choices"><h5>What should happen to each field?${all}</h5>
@@ -1002,12 +1013,14 @@ function facilityTable(view, shown) {
     const others = [...tally(own.filter((e) => !needsDecision(e)), (e) => STATUS[e.status][0].toLowerCase())].map(([label, n]) => `${n} ${label}`).join(' · ');
     const records = own.length ? S.comparisons[facility]?.records.map((r) => r.account) ?? [] : [];
     const beside = own.length ? S.accounts.filter((a) => a.facilityKey === facility) : [];
+    // A record that was ruled out is named as such, so it does not read as this facility's account.
+    const ruledOut = new Set(S.ruledOut.filter((r) => r.reviewKey === facility && r.facilityKey === facility).map((r) => r.accountId));
     const ids = [...new Set([...records, ...beside].map((a) => a.account_id).concat(entries.map((e) => e.accountId)).filter(Boolean))];
     return {
       id: rowIdOf(facility), name: first.reviewName,
       cells: [
         `<b>${h(first.reviewName)}</b><div class="sub">${h(first.reviewPlace)}</div><div class="sub">${!account ? `Listing ${h(facility)}` : scope().source && related(account) ? 'CRM account, not on the website' : `CRM account · ${h(parentOf(account) || 'No parent company')}`}</div>`,
-        ids.map((id) => `<div>${accountTag(id)}</div>`).join('') || '<span class="sub">No CRM account</span>',
+        `${ids.filter((id) => !ruledOut.has(id)).map((id) => `<div>${accountTag(id)}</div>`).join('') || '<div class="sub">No CRM account</div>'}${ids.filter((id) => ruledOut.has(id)).map((id) => `<div class="sub">Ruled out: ${accountTag(id)}</div>`).join('')}`,
         `${own.length ? `<div>${badge(open.length ? [plural(open.length, 'open choice'), 'warn'] : ['None to decide', 'muted'])}</div>` : ''}${verify.length ? `<div>${badge([`${verify.length} to verify`, 'info'])} ${badge(PRIORITY[priority])}</div>` : ''}<div class="sub">${h(others)}</div>`,
         `${own.length ? `<div class="about">${badge(REVIEW_TYPE.source)}${aboutLines(about)}</div>` : ''}${verify.length ? `<div class="about">${badge(REVIEW_TYPE.crm)}${aboutLines(verify)}</div>` : ''}`,
       ],
@@ -1101,7 +1114,7 @@ function facilityBar(key) {
   if (!listing && !account) return '';
   const records = listing ? S.comparisons[key]?.records.length ?? 0 : 0;
   return `<div class="facility-bar">
-    ${listing ? badge(LISTING_LINK[listing.link]) : badge(ACCOUNT_LINK[account.link])}
+    ${listing ? badge(LISTING_LINK[listing.link]) : badge(accountLink(account))}
     <span class="spacer"></span>
     <button class="btn small" data-act="open-compare" data-kind="facility" data-id="${h(key)}" type="button">${records > 1 ? `Compare ${records} CRM records` : 'Compare'}</button>
   </div>`;
@@ -1312,8 +1325,8 @@ function drawerHtml() {
     const own = scope().source && related(account);
     const columns = [account, ...(target ? [target] : []), ...neighbours.filter((a) => a !== target)];
     const rows = [['Name', (a) => a.name], ['Parent company', (a) => (a.parent_name || '').replace(' (Parent Account)', '') || '(none)'], ['Address', (a) => `${a.billing_street}, ${a.billing_city}, ${a.billing_state} ${a.billing_zip}`], ['Phone', (a) => a.phone], ['Care type', (a) => a.care_type], ['CRM status', (a) => a.status], ['Contacts', (a) => String(a.contactCount)]];
-    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(own ? ACCOUNT_LINK[account.link] : NO_SOURCE)} ${!own ? `${parentOf(account) ? `Filed under ${h(parentOf(account))}` : 'No parent company in the CRM'}. This is the CRM record alone, with no website to compare it with.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.link === 'legacy' ? `Kept for billing. The current account is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through chow_current_account.` : account.link === 'duplicate' ? `Marked as a duplicate. The account that was kept is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through duplicate_of_account.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
-      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a) => `<th${a === account ? ' class="opened"' : ''}>${h(a.name)} ${a === account && own ? badge(ACCOUNT_LINK[a.link]) : ''}${a === target ? ` ${badge([TARGET_LABEL[account.link] ?? 'Linked account', 'ok'])}` : ''}${neighbours.includes(a) ? ` ${badge(['same street number and ZIP', 'warn'])}` : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
+    return `${close}<h2>${h(account.name)}</h2><div class="sub">${badge(own ? accountLink(account) : NO_SOURCE)} ${!own ? `${parentOf(account) ? `Filed under ${h(parentOf(account))}` : 'No parent company in the CRM'}. This is the CRM record alone, with no website to compare it with.` : account.link === 'not_listed' ? 'There is no website listing to compare it with.' : account.link === 'successor' ? `It is at the same address as ${h(account.pointsToName)}, which is under ${h(S.operator.name)} but not on its website.` : account.link === 'legacy' ? `Kept for billing. The current account is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through chow_current_account.` : account.link === 'duplicate' ? `Marked as a duplicate. The account that was kept is <b>${h(account.pointsToName)}</b> (${h(account.pointsTo)}), linked through duplicate_of_account.` : account.pointsToName ? `Points to ${h(account.pointsToName)}.` : ''}</div>
+      <div class="compare"><table><thead><tr><th>Field</th>${columns.map((a) => `<th${a === account ? ' class="opened"' : ''}>${h(a.name)} ${a === account && own ? badge(accountLink(a)) : ''}${a === target ? ` ${badge([TARGET_LABEL[account.link] ?? 'Linked account', 'ok'])}` : ''}${neighbours.includes(a) ? ` ${badge(['same street number and ZIP', 'warn'])}` : ''}${recordFacts(a)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(([label, get]) => `<tr><td>${label}</td>${columns.map((a) => `<td>${h(get(a))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       ${own ? items(facilityKey) : ''}${verify(account.account_id)}
       ${!own && related(account) ? `<p>Evidence ties this account to ${h(S.operator.name)}. <button class="btn small" data-act="open-review" data-facility="${h(reviewKeyOf(account))}" type="button">Open it under ${h(S.operator.name)}</button></p>` : ''}`;

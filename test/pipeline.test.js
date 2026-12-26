@@ -14,6 +14,8 @@ async function setup(change = () => {}) {
   return { app, sim, site, data };
 }
 import { decide } from './helpers/decide.js';
+// With no phone to compare, the look-alike record is a question and not a clear mismatch.
+const noPhone = (d) => { d.accounts.find((a) => a.account_id === 'A-UNION').phone = ''; };
 const writes = (sim) => sim.requests.filter((r) => r.method !== 'GET');
 
 test('a first check finds the expected items and a second identical check asks nothing new', async (t) => {
@@ -70,12 +72,12 @@ test('only the latest decision on an item is the standing one', async (t) => {
 });
 
 test('every past decision names the account it belongs to, so the queue can group by account', async (t) => {
-  const { app, sim } = await setup();
+  const { app, sim } = await setup(noPhone);
   t.after(() => app.close());
   await app.runCheckNow('manual');
   await decide(app, 'phone|A-GOSHEN', 'approve');
   // The new account is offered only once the look-alike record has been ruled out.
-  await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'approve', 'Different street, phone and administrator.');
+  await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'reject', 'Different street, phone and administrator.');
   await decide(app, 'create_account|bellhaven-at-union-square', 'approve');
   const [administrator, created, ruledOut, phone] = app.getState().history;
   assert.equal(administrator.accountId, created.accountId, 'and so does the contact added to it');
@@ -209,11 +211,11 @@ test('Port Clinton: unresolved is recorded with its reason and nothing is sent t
 });
 
 test('ruling a candidate out records "different facility" and unlocks the create proposal', async (t) => {
-  const { app, sim } = await setup();
+  const { app, sim } = await setup(noPhone);
   t.after(() => app.close());
   await app.runCheckNow('manual');
   assert.equal(find(app.getState(), 'create_account|bellhaven-at-union-square'), undefined);
-  await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'approve', 'Different street, phone, administrator and parent.');
+  await decide(app, 'possible_match|bellhaven-at-union-square|A-UNION', 'reject', 'Different street, phone, administrator and parent.');
   const created = find(app.getState(), 'create_account|bellhaven-at-union-square');
   assert.equal(created.status, 'open');
   assert.deepEqual(writes(sim), []);
@@ -382,18 +384,18 @@ test('a facility counts as reconciled once every difference has a decision', asy
 // ---- found by the second independent review ----
 
 test('a "different facility" ruling stands through unrelated changes and is asked again when new evidence points to the record', async (t) => {
-  const { app, sim } = await setup();
+  const { app, sim } = await setup(noPhone);
   t.after(() => app.close());
   await app.runCheckNow('manual');
   const key = 'possible_match|bellhaven-at-union-square|A-UNION';
   const create = 'create_account|bellhaven-at-union-square';
-  await decide(app, key, 'approve', 'Different street, phone and administrator.');
+  await decide(app, key, 'reject', 'Different street, phone and administrator.');
   assert.equal(find(app.getState(), create).status, 'open');
 
   // The record changes in a way that says nothing about who it is.
   sim.accounts.get('A-UNION').care_type = 'Skilled Nursing';
   await app.runCheckNow('schedule');
-  assert.equal(find(app.getState(), key).status, 'approved', 'the ruling stands');
+  assert.equal(find(app.getState(), key).status, 'rejected', 'the ruling stands');
   assert.equal(find(app.getState(), create).status, 'open');
 
   // Then it gains the published phone. That is new evidence the ruling never weighed.
@@ -440,7 +442,7 @@ test('a record that already stands for one community cannot be approved as a sec
 // ---- the two kinds of candidate record ----
 
 test('the dashboard state counts unconfirmed matches and unverified relationships separately, and an answer already given still stands', async (t) => {
-  const { app, sim } = await setup();
+  const { app, sim } = await setup(noPhone);
   t.after(() => app.close());
   await app.runCheckNow('manual');
   const key = 'possible_match|bellhaven-of-port-clinton|A-PC-OLD';
@@ -464,10 +466,79 @@ test('the dashboard state counts unconfirmed matches and unverified relationship
 const UNION = 'possible_match|bellhaven-at-union-square|A-UNION';
 const NEW_ACCOUNT = 'create_account|bellhaven-at-union-square';
 
-test('agreeing that a record is a different facility is an approval that writes nothing', async (t) => {
+// A record is only asked about with a recommendation once a reviewer has left it
+// open and the details that were missing turn out to differ.
+async function askedAgain(t) {
+  const { app, sim } = await setup(noPhone);
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await decide(app, UNION, 'unresolved', 'Waiting for the phone number.');
+  sim.accounts.get('A-UNION').phone = '(555) 030-0008';
+  await app.runCheckNow('schedule');
+  return { app, sim };
+}
+
+test('a clear mismatch goes straight to a create proposal, and running the check again changes nothing', async (t) => {
   const { app, sim } = await setup();
   t.after(() => app.close());
   await app.runCheckNow('manual');
+  const queue = () => app.getState().items.filter((i) => i.reviewKey === 'bellhaven-at-union-square').map((i) => [i.key, i.status, i.fingerprint]);
+  const first = queue();
+  assert.deepEqual(first.map(([key, status]) => [key, status]), [[NEW_ACCOUNT, 'open']]);
+  const [record] = app.getState().ruledOut;
+  assert.deepEqual([record.key, record.reviewKey], [UNION, 'bellhaven-at-union-square']);
+  assert.ok(!('status' in record) && !('decision' in record), 'it is a result, not a decision');
+  assert.deepEqual(app.getState().history, [], 'and nobody is recorded as having made one');
+  assert.deepEqual(writes(sim), [], 'nothing is created without an approval');
+
+  const again = await app.runCheckNow('schedule');
+  assert.equal(again.summary.newlyOpen, 0);
+  assert.deepEqual(queue(), first);
+  assert.equal(app.getState().ruledOut.length, 1);
+
+  const untouched = JSON.stringify(sim.accounts.get('A-UNION'));
+  await decide(app, NEW_ACCOUNT, 'approve');
+  await app.runCheckNow('schedule');
+  assert.equal(find(app.getState(), NEW_ACCOUNT), undefined, 'and once it exists it is not proposed again');
+  assert.equal([...sim.accounts.values()].filter((a) => a.name === 'Bellhaven at Union Square').length, 1);
+  assert.equal([...sim.accounts.values()].find((a) => a.name === 'Bellhaven at Union Square').parent_id, 'P-BELL');
+  assert.equal(JSON.stringify(sim.accounts.get('A-UNION')), untouched);
+});
+
+test('a declined create proposal stays declined after another check', async (t) => {
+  const { app } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  await decide(app, NEW_ACCOUNT, 'reject', 'Opening is postponed.');
+  await app.runCheckNow('schedule');
+  assert.equal(find(app.getState(), NEW_ACCOUNT).status, 'rejected');
+});
+
+test('a clear mismatch becomes a question when a detail no longer differs', async (t) => {
+  const { app, sim } = await setup();
+  t.after(() => app.close());
+  await app.runCheckNow('manual');
+  sim.accounts.get('A-UNION').phone = '(555) 010-0008';
+  await app.runCheckNow('schedule');
+  assert.deepEqual([find(app.getState(), UNION).stance, find(app.getState(), UNION).status], ['none', 'open']);
+  assert.equal(find(app.getState(), NEW_ACCOUNT), undefined);
+  assert.deepEqual(app.getState().ruledOut, []);
+});
+
+test('a record a reviewer left unresolved is not settled over their answer', async (t) => {
+  const { app } = await askedAgain(t);
+  const item = find(app.getState(), UNION);
+  assert.deepEqual([item.stance, item.status, item.previous.reason], ['different', 'open', 'Waiting for the phone number.']);
+  assert.deepEqual(app.getState().ruledOut, []);
+  // Left unresolved again on the same evidence, it stays that way.
+  await decide(app, UNION, 'unresolved', 'Still waiting.');
+  await app.runCheckNow('schedule');
+  assert.equal(find(app.getState(), UNION).status, 'unresolved');
+  assert.equal(find(app.getState(), NEW_ACCOUNT), undefined);
+});
+
+test('agreeing that a record is a different facility is an approval that writes nothing', async (t) => {
+  const { app, sim } = await askedAgain(t);
   assert.equal(find(app.getState(), UNION).stance, 'different');
   await decide(app, UNION, 'approve');
   const state = app.getState();
@@ -496,9 +567,7 @@ test('"different facility" on a neutral question is still filed under rejected',
 });
 
 test('"same facility" against the recommendation needs a note and is a decline that still counts as the answer', async (t) => {
-  const { app } = await setup();
-  t.after(() => app.close());
-  await app.runCheckNow('manual');
+  const { app } = await askedAgain(t);
   await assert.rejects(decide(app, UNION, 'reject'), /going against a recommendation/);
   await decide(app, UNION, 'reject', 'The community moved and changed its number.');
   const state = app.getState();
@@ -509,9 +578,7 @@ test('"same facility" against the recommendation needs a note and is a decline t
 });
 
 test('an approved recommendation is asked again once the evidence no longer supports it', async (t) => {
-  const { app, sim } = await setup();
-  t.after(() => app.close());
-  await app.runCheckNow('manual');
+  const { app, sim } = await askedAgain(t);
   await decide(app, UNION, 'approve');
   sim.accounts.get('A-UNION').phone = '(555) 030-0099';
   await app.runCheckNow('schedule');
@@ -541,7 +608,7 @@ test('answers given before the tool made recommendations stand as they were reco
     t.after(() => app.close());
     await app.runCheckNow('manual');
     // The item as it was saved then: neutral, with no word on a recommendation.
-    const { status: _s, decision: _d, previous, reopened, change, ...item } = find(app.getState(), UNION);
+    const item = app.getState().ruledOut.find((r) => r.key === UNION);
     const { against, ...identityEvidence } = item.identityEvidence;
     app.store.addDecision({
       operator: 'bellhaven', item: { ...item, stance: 'none', fingerprint: 'as-it-was-then', identityEvidence }, decision, reason: 'Decided earlier.', target: 'simulator',

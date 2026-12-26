@@ -106,11 +106,12 @@ test('the administrator is part of what a new account proposes, and a listing wi
   assert.doesNotMatch(create((d) => { listing(d).administrator = ''; }).effect, /Administrator/);
 });
 
-test('Union Square: a similar name at another street blocks creation until the reviewer rules it out', () => {
-  const open = run();
-  assert.deepEqual(keys(open, 'bellhaven-at-union-square'), ['possible_match:different']);
-  const ruledOut = run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: 'Different street, phone and administrator.' }]]));
-  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['create_account:change', 'possible_match:different']);
+test('Union Square: a similar name that cannot be fully compared blocks creation until the reviewer rules it out', () => {
+  const noPhone = (d) => { d.accounts.find((a) => a.account_id === 'A-UNION').phone = ''; };
+  const open = run(noPhone);
+  assert.deepEqual(keys(open, 'bellhaven-at-union-square'), ['possible_match:none']);
+  const ruledOut = run(noPhone, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: 'Different street, phone and administrator.' }]]));
+  assert.deepEqual(keys(ruledOut, 'bellhaven-at-union-square'), ['create_account:change', 'possible_match:none']);
   assert.equal(ruledOut.accounts.find((a) => a.account_id === 'A-UNION').link, 'ruled_out');
 });
 
@@ -533,7 +534,7 @@ test('a candidate for a listing with no confirmed account is an "unconfirmed mat
 });
 
 test('a similar name alone is given as the reason, and confirming one candidate turns the others into "relationship unverified"', () => {
-  const similar = account(run(), 'A-UNION');
+  const similar = account(run((d) => { d.accounts.find((a) => a.account_id === 'A-UNION').phone = ''; }), 'A-UNION');
   assert.equal(similar.link, 'unconfirmed');
   assert.equal(similar.match.reason, 'Has a similar name to the website listing, in the same city');
 
@@ -673,22 +674,56 @@ test('a second linked record is not labelled a duplicate until the CRM marks it 
 
 const UNION = 'possible_match|bellhaven-at-union-square|A-UNION';
 
-test('a similar name is recommended as a different facility when the street, phone and administrator all differ', () => {
-  const item = get(run(), UNION);
-  assert.equal(item.stance, 'different');
-  assert.equal(item.evidence[0].tone, 'differ');
-  assert.match(item.evidence[0].text, /Recommended answer: Different facility\. .*all three differ/);
-  for (const line of [/^differ: Street address differs/, /^differ: Phone differs/, /^differ: Its contacts do not include/]) assert.ok(tones(item).some((t) => line.test(t)), String(line));
-  assert.equal(item.action.type, 'confirm_identity', 'agreeing changes nothing in the CRM');
+const settled = (ev, key = UNION) => ev.ruledOut.find((r) => r.key === key);
+
+test('a similar name is ruled out by itself when the street, phone and administrator all differ, and the account is proposed', () => {
+  const ev = run();
+  assert.deepEqual(keys(ev, 'bellhaven-at-union-square'), ['create_account:change'], 'there is no identity question');
+  const create = get(ev, 'create_account|bellhaven-at-union-square');
+  assert.equal(create.action.account.parent_id, 'P-BELL');
+  assert.deepEqual(create.action.notAccounts, ['A-UNION'], 'the record that was ruled out is never taken for the new account');
+  assert.match(create.about, /the only possible match was ruled out because the street address, phone, and administrator all differ\.$/);
+  assert.ok(tones(create).some((t) => /Ruled out by the evidence: Union Square Senior Living, .*12 Commerce Pkwy.*\(555\) 030-0008.*Uri Other.*80 Union Green Dr, \(555\) 010-0008 and Una New/.test(t)), tones(create).join('\n'));
+  assert.ok(!tones(create).some((t) => /reviewer/.test(t)), 'nobody is said to have decided it');
+  const record = ev.accounts.find((a) => a.account_id === 'A-UNION');
+  assert.deepEqual([record.link, record.role], ['ruled_out', 'ruled out automatically']);
+  assert.equal(ev.listings.find((l) => l.id === 'bellhaven-at-union-square').link, 'missing');
+  assert.ok(!ev.items.some((i) => i.accountId === 'A-UNION'), 'and nothing is proposed for that record');
+  assert.equal(ev.comparisons['bellhaven-at-union-square'].records[0].role, 'ruled out automatically');
 });
 
-test('the recommendation is about the evidence, not about one community', () => {
+test('the evidence for a rule-out is kept with it, with the parent as context only', () => {
+  const item = settled(run());
+  assert.equal(item.evidence[0].tone, 'differ');
+  assert.match(item.evidence[0].text, /^Ruled out as a different facility\. .*all three differ/);
+  for (const line of [/^differ: Street address differs/, /^differ: Phone differs/, /^differ: Its contacts do not include/]) assert.ok(tones(item).some((t) => line.test(t)), String(line));
+  assert.ok(tones(item).some((t) => /^info: Filed under .*not used as evidence/.test(t)));
+  const underBellhaven = run((d) => { d.accounts.find((a) => a.account_id === 'A-UNION').parent_id = 'P-BELL'; });
+  assert.ok(settled(underBellhaven), 'the parent does not change the result');
+});
+
+test('a clear mismatch does not settle another record that is still in question', () => {
+  const ev = run((d) => d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-OTHER'), account_id: 'A-GREEN', name: 'Green Court', billing_street: '80 Union Green Dr', billing_city: 'New Albany', billing_zip: '44008' }));
+  assert.ok(settled(ev));
+  assert.deepEqual(keys(ev, 'bellhaven-at-union-square'), ['possible_match:none'], 'no account is proposed while a candidate is open');
+});
+
+test('a reviewer who has answered about the record comes before the evidence', () => {
+  const answered = (ruling) => run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling, reason: 'Asked.' }]]));
+  assert.deepEqual(keys(answered('unresolved'), 'bellhaven-at-union-square'), ['possible_match:different']);
+  assert.equal(answered('same').accounts.find((a) => a.account_id === 'A-UNION').link, 'linked');
+  assert.equal(answered('different').accounts.find((a) => a.account_id === 'A-UNION').role, 'ruled out');
+  for (const r of ['unresolved', 'same', 'different']) assert.deepEqual(answered(r).ruledOut, []);
+});
+
+test('the rule-out is about the evidence, not about one community', () => {
   const ev = run((d) => {
     d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-OTHER'), account_id: 'A-GROVE', name: 'Larkspur Grove House', billing_street: '3 Quarry Rd', billing_city: 'Dayton', billing_state: 'OH', billing_zip: '44055', phone: '(555) 030-0055' });
     d.contacts.push({ contact_id: 'C-GROVE', account_id: 'A-GROVE', name: 'Gil Third', title: 'Administrator', email: '', phone: '', is_active: true });
     d.listings.push({ ...d.listings[0], id: 'bellhaven-larkspur-grove', name: 'Bellhaven Larkspur Grove', street: '700 Orchard Ave', city: 'Dayton', zip: '44056', administrator: 'Lara Published', phone: '(555) 010-0055' });
   });
-  assert.equal(get(ev, 'possible_match|bellhaven-larkspur-grove|A-GROVE').stance, 'different');
+  assert.ok(settled(ev, 'possible_match|bellhaven-larkspur-grove|A-GROVE'));
+  assert.equal(get(ev, 'create_account|bellhaven-larkspur-grove').stance, 'change');
 });
 
 test('missing data and formatting are not conflicts, so the question stays neutral', () => {
@@ -712,7 +747,8 @@ test('missing data and formatting are not conflicts, so the question stays neutr
   for (const [what, change] of Object.entries(cases)) {
     const item = get(run(change), UNION);
     assert.equal(item.stance, 'none', what);
-    assert.doesNotMatch(item.evidence.map((e) => e.text).join(' '), /Recommended answer/, what);
+    assert.doesNotMatch(item.evidence.map((e) => e.text).join(' '), /Recommended answer|Ruled out/, what);
+    assert.ok(!get(run(change), 'create_account|bellhaven-at-union-square'), what);
   }
   const missing = tones(get(run(cases['no phone in the CRM']), UNION));
   assert.ok(missing.some((t) => /^unknown: Phone cannot be compared/.test(t)), missing.join('\n'));
@@ -720,7 +756,7 @@ test('missing data and formatting are not conflicts, so the question stays neutr
   assert.ok(written.some((t) => /^unknown: Phone is the same number, written differently/.test(t)), written.join('\n'));
 });
 
-test('a shared address is never recommended as a different facility, whatever else differs', () => {
+test('a shared address is never ruled out, whatever else differs', () => {
   const ev = run((d) => { d.contacts.push({ contact_id: 'C-PC-OLD', account_id: 'A-PC-OLD', name: 'Olga Former', title: 'Administrator', email: '', phone: '', is_active: true }); });
   const item = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
   assert.equal(item.stance, 'none');
@@ -742,7 +778,8 @@ test('every finding says in one line what to decide and why, and the line is not
 
 test('a match question names what matches, what differs and what cannot be compared', () => {
   const union = (change) => get(run((d) => change?.(d.accounts.find((a) => a.account_id === 'A-UNION'), d)), UNION).about;
-  assert.equal(union(), 'Confirm whether these are different facilities. The street address, phone, and administrator all differ.');
+  const asked = run(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'unresolved' }]]));
+  assert.equal(get(asked, UNION).about, 'Confirm whether these are different facilities. The street address, phone, and administrator all differ.');
   assert.equal(union((a) => { a.phone = ''; }), 'Decide whether these are the same facility. Only the city and a similar name match, but the street address and administrator differ.');
   assert.equal(union((a, d) => { Object.assign(a, { phone: '', billing_street: 'PO Box 1' }); d.contacts = []; }), 'Decide whether these are the same facility. Only the city and a similar name match, and the street address, phone, and administrator cannot be compared.');
   assert.match(union((a) => { a.phone = '+1 (555) 010-0008 ext. 2'; }), /The phone matches, but the street address, name, and administrator differ\.$/);
