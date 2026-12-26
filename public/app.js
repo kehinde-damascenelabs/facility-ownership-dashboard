@@ -729,6 +729,7 @@ function stepsOf(draft) {
   return steps.filter((s) => !s.item.after).flatMap((s) => [s, ...steps.filter((f) => f.item.after === s.item.key)]);
 }
 function noteNeeded(draft, steps) {
+  if (steps.some((s) => s.choice === 'unresolved' && s.item.kind === 'possible_match')) return 'required, to say what evidence is still needed';
   if (steps.some((s) => s.choice === 'unresolved')) return 'required, because something is left unresolved';
   const { recommended } = draft.seen.keep;
   if (steps.some((s) => (s.choice === 'keep' && s.item.stance === 'change') || (s.choice === 'same' && s.item.stance === 'different') || (s.item.kind === 'duplicate' && s.choice === 'update' && recommended && recommended !== draft.keep))) return 'required, because a choice goes against a recommendation';
@@ -776,7 +777,7 @@ function matchHtml(item, draft, facility) {
     <div class="opts" role="radiogroup" aria-label="Match answer for ${h(item.accountName)}">
       ${same ? option('answer', facility, item.accountId, 'same', 'Same facility', answer === 'same') : ''}
       ${option('answer', facility, item.accountId, 'different', 'Different facility', answer === 'different', item.stance === 'different' ? 'Recommended' : '')}
-      ${option('answer', facility, item.accountId, 'unresolved', 'Leave unresolved', answer === 'unresolved')}
+      ${option('answer', facility, item.accountId, 'unresolved', 'Leave unresolved for further investigation', answer === 'unresolved', 'The question stays open until there is more evidence. The CRM record stays as it is.')}
     </div>
   </div>`;
 }
@@ -904,7 +905,8 @@ function stepHtml({ item, choice }, draft, steps) {
   if (choice === 'same') return `Record that ${on} is <b>${h(item.facilityName)}</b>. This alone changes nothing in the CRM.`;
   if (choice === 'different' && item.stance === 'different') return `<b>Approve the recommendation</b> that ${on} is <b>a different facility</b> from ${h(item.facilityName)}. This alone changes nothing in the CRM.`;
   if (choice === 'different') return `Record that ${on} is <b>a different facility</b> from ${h(item.facilityName)}. This alone changes nothing in the CRM.`;
-  if (choice === 'unresolved') return `Leave ${item.kind === 'possible_match' ? `the match with ${on}` : `"${h(item.title)}" on ${on}`} <b>unresolved</b>. No CRM change.`;
+  if (choice === 'unresolved' && item.kind === 'possible_match') return `<b>Leave unresolved for further investigation</b>: whether ${on} is ${h(item.facilityName)}. The identity question stays open under Unresolved, and more evidence is needed to settle it. This CRM record stays as it is.`;
+  if (choice === 'unresolved') return `Leave "${h(item.title)}" on ${on} <b>unresolved</b>. No CRM change.`;
   if (choice === 'keep') return item.kind === 'duplicate' ? `Leave ${on} as it is. No CRM change.` : `${FIELDS.has(item.kind) ? `Keep the CRM ${h(KIND[item.kind].toLowerCase())} <b>${h(item.crmValue)}</b>` : `Leave "${h(item.title)}" as it is`} on ${on}. No CRM change.`;
   const relies = item.kind === 'duplicate' && steps.some((s) => s.choice === 'update' && s.item.accountId === draft.keep && ['parent', 'status'].includes(s.item.kind));
   const first = item.after && steps.find((s) => s.item.key === item.after);

@@ -43,6 +43,7 @@ test('Port Clinton: the address-only record is a question, with no inactivation 
   assert.deepEqual(keys(ev, 'bellhaven-of-port-clinton'), ['phone:change', 'possible_match:none']);
   const question = get(ev, 'possible_match|bellhaven-of-port-clinton|A-PC-OLD');
   assert.equal(question.action.type, 'confirm_identity', 'approving it changes nothing in the CRM');
+  assert.match(question.effect, /"Leave unresolved for further investigation" keeps the question open until there is more evidence\.$/);
   assert.ok(!ev.items.some((i) => i.kind === 'duplicate' && i.accountId === 'A-PC-OLD'));
   assert.equal(ev.accounts.find((x) => x.account_id === 'A-PC-OLD').link, 'unverified');
   // The proven record's own phone difference does not wait for that question.
