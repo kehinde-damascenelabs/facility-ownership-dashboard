@@ -804,3 +804,18 @@ test('the line carries the values and the reason behind each kind of finding', (
   assert.match(get(blank, 'parent|A-GOSHEN').about, /but the CRM has no parent company\.$/);
   assert.match(get(blank, 'status|A-GOSHEN').about, /^Decide whether this account should be Active\..*the CRM says Inactive without a reason\.$/);
 });
+
+test('once a listing has its account, a similar name is shown only when it is a clear mismatch, and never as a question', () => {
+  const withAccount = (change = () => {}, identity) => run((d) => {
+    const l = d.listings.find((x) => x.id === 'bellhaven-at-union-square');
+    d.accounts.push({ ...d.accounts.find((a) => a.account_id === 'A-MAPLE'), account_id: 'A-NEW', name: l.name, billing_street: l.street, billing_city: l.city, billing_zip: l.zip, phone: l.phone });
+    d.contacts.push({ contact_id: 'C-NEW', account_id: 'A-NEW', name: l.administrator, title: 'Administrator', email: '', phone: '', is_active: true });
+    change(d);
+  }, identity);
+  assert.ok(settled(withAccount()));
+  assert.deepEqual(keys(withAccount(), 'bellhaven-at-union-square'), []);
+  const noPhone = withAccount((d) => { d.accounts.find((a) => a.account_id === 'A-UNION').phone = ''; });
+  assert.deepEqual([noPhone.ruledOut, keys(noPhone, 'bellhaven-at-union-square')], [[], []]);
+  const answered = withAccount(undefined, new Map([['bellhaven-at-union-square|A-UNION', { ruling: 'different', reason: 'Asked.' }]]));
+  assert.deepEqual(answered.ruledOut, [], 'a reviewer who settled it is not replaced by the tool');
+});

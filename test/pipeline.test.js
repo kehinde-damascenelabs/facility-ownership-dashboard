@@ -503,6 +503,11 @@ test('a clear mismatch goes straight to a create proposal, and running the check
   assert.equal([...sim.accounts.values()].filter((a) => a.name === 'Bellhaven at Union Square').length, 1);
   assert.equal([...sim.accounts.values()].find((a) => a.name === 'Bellhaven at Union Square').parent_id, 'P-BELL');
   assert.equal(JSON.stringify(sim.accounts.get('A-UNION')), untouched);
+  // The result that led to the account can still be read, and still asks nothing.
+  const after = app.getState();
+  assert.deepEqual(after.ruledOut.map((r) => [r.key, r.reviewKey]), [[UNION, 'bellhaven-at-union-square']]);
+  assert.equal(after.accounts.find((a) => a.account_id === 'A-UNION').role, 'ruled out automatically');
+  assert.deepEqual(after.items.filter((i) => i.reviewKey === 'bellhaven-at-union-square'), []);
 });
 
 test('a declined create proposal stays declined after another check', async (t) => {

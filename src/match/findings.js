@@ -282,15 +282,16 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
   }
   // 2b. A record elsewhere in the same city whose name contains the community's
   //     own name is worth a question when nothing is linked to the listing.
+  const similarlyNamed = (rows, listing) => {
+    const phrase = distinctivePhrase(listing.name, operator.brandWords);
+    if (!phrase || phrase === normName(listing.city)) return [];
+    return rows.filter((r) => !r.strength && r.sig.sameCity && ` ${normName(r.a.name)} `.includes(` ${phrase} `));
+  };
   tables.forEach((rows, index) => {
     if (rows.some((r) => r.strength === 'linked')) return;
-    const phrase = distinctivePhrase(listings[index].name, operator.brandWords);
-    if (!phrase || phrase === normName(listings[index].city)) return;
-    for (const r of rows) {
-      if (!r.strength && r.sig.sameCity && ` ${normName(r.a.name)} `.includes(` ${phrase} `)) {
-        r.strength = 'candidate';
-        r.similarName = true;
-      }
+    for (const r of similarlyNamed(rows, listings[index])) {
+      r.strength = 'candidate';
+      r.similarName = true;
     }
   });
   // 2c. A weaker match on a record that the evidence already gives to another
@@ -322,6 +323,20 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
     list.sort((x, y) => score(y.r) - score(x.r) || x.index - y.index);
     for (const { r } of list.slice(1)) contest(r, listings[list[0].index]);
   }
+
+  // 2f. A clear mismatch is still shown once the listing has its account, so the
+  //     result does not disappear when the account it led to is created. It stays
+  //     a result only: a record that belongs to another listing, or that a
+  //     reviewer has answered about, is left as it is.
+  const linkedAnywhere = new Set(claimsOn((r) => r.strength === 'linked').keys());
+  tables.forEach((rows, index) => {
+    if (!rows.some((r) => r.strength === 'linked')) return;
+    for (const r of similarlyNamed(rows, listings[index])) {
+      const against = conflicts(listings[index], r.a, contactsOf(r.a.account_id));
+      if (linkedAnywhere.has(r.a.account_id) || identity.has(`${listings[index].id}|${r.a.account_id}`) || !looksDifferent(r.sig, against)) continue;
+      Object.assign(r, { strength: 'ruled_out', candidate: true, similarName: true, different: true, against, ruledOut: { ruling: 'different', reason: '', at: null, automatic: true } });
+    }
+  });
 
   listings.forEach((listing, listingIndex) => {
     const facility = { facilityKey: listing.id, facilityName: listing.name, facilityPlace: `${listing.city}, ${listing.state}`, listingId: listing.id };
