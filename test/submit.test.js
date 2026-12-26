@@ -531,7 +531,7 @@ test('an account with billing history is offered only the keep-and-create change
 test('flagging an account and linking it to a new operator cannot both be chosen', async (t) => {
   const { app } = await setup(t);
   const both = { 'not_listed|A-SAND': 'update', 'possible_successor|A-SAND|A-SAND-NEW': 'update' };
-  await assert.rejects(submit(app, 'account:A-SAND', { choices: both }), { status: 400, message: /not both/ });
+  await assert.rejects(submit(app, 'account:A-SAND', { choices: both }), { status: 400, message: /"Needs further investigation".*not both/ });
   await submit(app, 'account:A-SAND', { choices: { 'possible_successor|A-SAND|A-SAND-NEW': 'unresolved', 'not_listed|A-SAND': 'update' }, note: 'Asked the new operator.' });
   assert.deepEqual(statuses(app, 'account:A-SAND'), { possible_successor: 'unresolved' });
 });

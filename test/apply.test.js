@@ -196,6 +196,8 @@ test('Sandusky: the review flag changes status and note, and leaves the parent a
   assert.equal((await decide(app, 'not_listed|A-SAND', 'approve', 'Flag it while the operator is being confirmed.')).apply.status, 'applied');
   const a = sim.accounts.get('A-SAND');
   assert.equal(a.status, 'Needs Review');
+  assert.equal(app.getState().history[0].summary, 'Needs further investigation', 'the choice keeps its own name');
+  assert.ok(app.getState().history[0].changes.some((c) => c.before === 'Active' && c.after === 'Needs Review'), 'and the stored value is shown as it is');
   assert.equal(a.parent_id, 'P-BELL');
   assert.match(a.note, /Not on the Bellhaven Senior Living website\. Operator unverified; confirm before outreach\. \(\d{4}-\d{2}-\d{2}\)/);
   const state = app.getState();

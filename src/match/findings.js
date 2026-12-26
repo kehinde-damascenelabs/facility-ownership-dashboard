@@ -510,11 +510,11 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         add({
           ...base, key: `status|${a.account_id}`, kind: 'status', stance: ownFlag ? 'change' : 'none',
           title: 'Listed on the website, not Active in the CRM',
-          about: ownFlag ? 'Confirm setting this account back to Active. It was flagged when it was missing from the website, and it is listed again.'
+          about: ownFlag ? 'Confirm setting this account back to Active. It was set to Needs Review when it was missing from the website, and it is listed again.'
             : `Decide whether this account should be Active. The website lists the community, but the CRM says ${a.status || 'nothing'} without a reason.`,
           crmValue: a.status, siteValue: 'Listed as a current community',
           evidence: [ownFlag
-            ? { tone: 'info', text: 'Its note shows this tool flagged it when it was missing from the website. It is listed now, so the reason for the flag is gone.' }
+            ? { tone: 'info', text: 'Its note shows this tool set it to Needs Review when it was missing from the website. It is listed now, so the reason for that is gone.' }
             : { tone: 'unknown', text: `Nothing in the record says why it is ${a.status}. The website shows the operator advertises the community today. It does not show whether the account should be worked.` }],
           effect: `Set status to "Active". ${ownFlag ? 'The note stays on the record as history.' : 'Nothing else on the account changes.'}`,
           action: { type: 'update_account', accountId: a.account_id, set: { status: 'Active' }, expect: { status: a.status } },
@@ -862,18 +862,19 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
         ...facility, key: `not_listed|${a.account_id}`, kind: 'not_listed', stance: settleFirst ? 'none' : 'change',
         title: 'Under this operator in the CRM, not on its website',
         about: settleFirst
-          ? `Decide whether to flag this account for review. It is not on the ${operator.name} website, and another operator has a record at its address.`
-          : `Confirm flagging this account for review. The CRM has it under ${operator.name}, but the website does not list it.`,
+          ? `Decide whether this needs further investigation. The CRM lists it under ${operator.name}, its published list does not, and another operator's record at the address is an ownership lead to verify.`
+          : `Confirm that this needs further investigation. The CRM lists it under ${operator.name}, but its published list does not, so the current operator needs verification.`,
         crmValue: `${parentLabel(a)} · ${a.status}`, siteValue: '(no listing)',
         evidence: [
+          { tone: 'differ', text: `The CRM currently lists this facility under ${operator.name}. It is not among the ${listings.length} communities ${operator.name} publishes.` },
           info?.link === 'ruled_out'
             ? { tone: 'differ', text: `No website listing is linked to this account. It ${info.shared} with ${info.listingName}, and ${info.role === 'ruled out automatically' ? 'was ruled out as a different facility because the street address, phone, and administrator all differ' : 'the reviewer ruled that it is a different facility'}${info.ruledOutReason ? `: ${info.ruledOutReason}` : '.'}` }
             : { tone: 'differ', text: `None of the ${listings.length} website listings shares its street address or its phone, and none in its city has its name or names one of its contacts as administrator.` },
-          { tone: 'unknown', text: 'A missing listing shows the operator no longer advertises it. It does not show who operates it now, or whether it closed.' },
+          { tone: 'unknown', text: 'A missing listing shows the operator no longer advertises it. It does not show who operates it now, or whether it closed, so the current operator needs verification.' },
           ...(hasBillingHold(a) ? [{ tone: 'info', text: `It has lifetime revenue of ${money(a.lifetime_revenue)} and an unpaid balance of ${money(a.outstanding_ar)}, so it must not be re-parented or made Inactive.` }] : []),
-          ...(settleFirst ? [{ tone: 'unknown', text: `Another operator has a record at this address (${sameAddress.map((s) => s.name).join('; ')}). Settle that question first, in the item below: if that operator took over, linking the two records is the correction and this flag may not be needed.` }] : []),
+          ...(settleFirst ? [{ tone: 'unknown', text: `Ownership lead: another operator has a record at this address (${sameAddress.map((s) => s.name).join('; ')}). A shared address does not prove that operator took over. Settle that question first, in the item below: if it did, linking the two records is the correction and further investigation may not be needed.` }] : []),
         ],
-        effect: `Set status to "Needs Review" and add the note "${notListedNote(operator)}" with the date. The parent stays ${operator.name} until the operator is confirmed.`,
+        effect: `Set the CRM status from "${a.status}" to "Needs Review", append the ownership-verification note "${notListedNote(operator)}" with the date, and keep the existing parent, ${operator.name}. Nothing else on the account changes.`,
         action: { type: 'update_account', accountId: a.account_id, set: { status: 'Needs Review' }, noteAppend: notListedNote(operator), expect: { status: a.status, parent_id: a.parent_id } },
         material: ['not_listed', a.account_id, a.status, a.parent_id, ...(settleFirst ? [sameAddress.map((s) => s.account_id).sort()] : [])],
       });
@@ -893,7 +894,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
           { tone: sameText(a.care_type, s.care_type) ? 'agree' : 'differ', text: `Care type ${sameText(a.care_type, s.care_type) ? 'agrees' : 'differs'}: "${a.care_type}" and "${s.care_type}".` },
           { tone: 'differ', text: 'Name and phone differ.' },
           { tone: 'unknown', text: `${people.length ? `The other record's contacts (${people.map(contactLabel).join('; ')})` : 'The other record has no contacts, so nothing'} ties it to this one beyond the address.` },
-          { tone: 'unknown', text: 'The website cannot say who operates the facility now. The shared address makes the other operator a lead, not a finding.' },
+          { tone: 'unknown', text: 'The website cannot say who operates the facility now. The shared address makes the other operator an ownership lead, not a finding.' },
         ],
         effect: hold
           ? `Set chow_current_account on ${a.name} to ${s.account_id} (${s.name}). ${a.name} keeps its parent, status and billing history, and nothing is created, because the other operator's account already exists.`

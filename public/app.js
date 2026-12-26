@@ -473,7 +473,7 @@ const OUTCOME_NOTE = {
 const FIELDS = new Set(['parent', 'name', 'address', 'phone', 'administrator', 'care', 'status']);
 const CHOICE = {
   same: () => ['Same facility', 'ok'], different: () => ['Different facility', 'muted'], unresolved: () => ['Unresolved', 'info'],
-  update: () => ['Update', 'ok'], keep: (kind) => [FIELDS.has(kind) ? 'Kept CRM value' : 'Left as it is', 'muted'],
+  update: (kind) => [kind === 'not_listed' ? 'Needs further investigation' : 'Update', 'ok'], keep: (kind) => [FIELDS.has(kind) ? 'Kept CRM value' : 'Left as it is', 'muted'],
 };
 // Agreeing with a recommended "different facility" is an approval, and the
 // opposite answer declines it. The same answers to a neutral question are neither.
@@ -737,7 +737,7 @@ function noteNeeded(draft, steps) {
 
 const option = (act, facility, key, value, label, checked, hint = '', off = false) => `<label class="opt${checked ? ' on' : ''}${off ? ' off' : ''}" data-act="opt"><input type="radio" id="${h(`${act}|${facility}|${key}|${value}`)}" name="${h(`${act}|${facility}|${key}`)}" data-act="${act}" data-facility="${h(facility)}" data-key="${h(key)}" value="${h(value)}"${checked ? ' checked' : ''}${off ? ' disabled' : ''}> <span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 
-const UPDATE_LABEL = { create_account: 'Create account', not_listed: 'Mark Needs Review', possible_successor: 'Link the records', contact_move: 'Move contact' };
+const UPDATE_LABEL = { create_account: 'Create account', not_listed: 'Needs further investigation', possible_successor: 'Link the records', contact_move: 'Move contact' };
 const updateLabel = (item) => (item.status === 'apply_failed' ? 'Retry' : item.action.type === 'chow' || item.action.requireBillingHold ? 'Record ownership change' : item.action.type === 'create_contact' ? 'Add' : UPDATE_LABEL[item.kind] ?? 'Update');
 const keepLabel = (item) => (item.kind === 'create_account' ? 'Do not create' : item.after && item.action.type === 'create_contact' ? 'Do not add' : FIELDS.has(item.kind) && item.action.type !== 'chow' ? 'Keep CRM value' : 'Leave as it is');
 
@@ -910,7 +910,7 @@ function stepHtml({ item, choice }, draft, steps) {
   const first = item.after && steps.find((s) => s.item.key === item.after);
   const moved = item.metBy && steps.some((s) => s.item.key === item.metBy && s.choice === 'update');
   if (item.action.type === 'create_account') return newAccountHtml(item);
-  const what = item.action.type === 'chow' ? h(item.effect)
+  const what = item.action.type === 'chow' || item.kind === 'not_listed' ? h(item.effect)
     : item.change.changes.map((c) => `${h(c.field)}: ${c.before === null ? '' : `${h(c.before)} → `}<b>${h(c.after)}</b>`).join(' · ');
   return `<b>${h(item.change.summary)}</b> on ${on}. ${what}${relies ? ' <span class="sub">Only attempted if the parent and status changes on the record you keep complete.</span>' : ''}${first ? ` <span class="sub">Only attempted once "${h(first.item.change.summary)}" is confirmed in the CRM.</span>` : ''}${moved ? ' <span class="sub">Not needed if the contact move before it completes: that contact is used and no second one is added.</span>' : ''}`;
 }

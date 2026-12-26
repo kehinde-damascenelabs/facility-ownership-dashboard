@@ -183,7 +183,7 @@ export function plan(state, input) {
   if (keep !== null && marked.length !== duplicates.length) throw new UserError(400, 'Choosing the record to keep marks the others as its duplicates. Submit those together.');
   // Flagging an account and linking it to a new operator answer one question two ways.
   if (updates.some((a) => a.item.kind === 'not_listed' && updates.some((b) => b.item.kind === 'possible_successor' && b.item.accountId === a.item.accountId))) {
-    throw new UserError(400, 'Flag this account for review or link it to the other record, not both.');
+    throw new UserError(400, 'Choose "Needs further investigation" for this account or link it to the other record, not both.');
   }
 
   const overrides = (s) => (s.choice === 'keep' && s.item.stance === 'change')

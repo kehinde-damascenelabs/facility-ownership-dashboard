@@ -26,7 +26,8 @@ function summaryOf(action, stance) {
   if (Object.keys(set).some((k) => k.startsWith('billing_'))) return 'Update address';
   if (set.phone) return 'Update phone';
   if (set.care_type) return 'Update care type';
-  return set.status === 'Needs Review' ? 'Mark Needs Review' : 'Update CRM status';
+  // The reviewer's choice, not the stored value: the CRM status it sets is Needs Review.
+  return set.status === 'Needs Review' ? 'Needs further investigation' : 'Update CRM status';
 }
 
 // nameOf(id) is the CRM name of an account. created holds the records the

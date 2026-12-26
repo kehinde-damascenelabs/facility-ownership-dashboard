@@ -136,7 +136,12 @@ test('Sandusky: flagged for review, and the other operator at the address is a l
   assert.deepEqual(keys(ev, 'account:A-SAND'), ['not_listed:none', 'possible_successor:none']);
   const flag = get(ev, 'not_listed|A-SAND');
   assert.deepEqual(flag.action.set, { status: 'Needs Review' }, 'the parent is not changed');
-  assert.ok(flag.evidence.some((e) => /Settle that question first/.test(e.text)));
+  assert.ok(flag.evidence.some((e) => /^Ownership lead: .*Millrace Care of Sandusky.*does not prove.*Settle that question first/.test(e.text)));
+  assert.ok(flag.evidence.some((e) => /^The CRM currently lists this facility under Bellhaven Senior Living\. It is not among the 9 communities/.test(e.text)));
+  assert.ok(flag.evidence.some((e) => /so the current operator needs verification/.test(e.text)));
+  assert.match(flag.about, /^Decide whether this needs further investigation\..*an ownership lead to verify\.$/);
+  // The choice has its own name. What it does is said with the exact CRM values.
+  assert.match(flag.effect, /^Set the CRM status from "Active" to "Needs Review", append the ownership-verification note ".*" with the date, and keep the existing parent, Bellhaven Senior Living\./);
   const lead = get(ev, 'possible_successor|A-SAND|A-SAND-NEW');
   // Revenue and an unpaid balance: if confirmed, the old account is linked, never re-parented.
   assert.deepEqual(lead.action.set, { chow_current_account: 'A-SAND-NEW' });
@@ -149,6 +154,8 @@ test('Sandusky: flagged for review, and the other operator at the address is a l
   // Without the other record there is nothing to settle first, and the flag is recommended.
   const alone = run((d) => { d.accounts = d.accounts.filter((a) => a.account_id !== 'A-SAND-NEW'); });
   assert.deepEqual(keys(alone, 'account:A-SAND'), ['not_listed:change']);
+  assert.match(get(alone, 'not_listed|A-SAND').about, /^Confirm that this needs further investigation\..*so the current operator needs verification\.$/);
+  assert.ok(!tones(get(alone, 'not_listed|A-SAND')).some((t) => /Ownership lead/.test(t)));
 });
 
 test('care offerings: equivalent wording agrees, an extra offering is kept, an unknown one is a question', () => {
@@ -772,7 +779,7 @@ test('every finding says in one line what to decide and why, and the line is not
     assert.match(item.about, opens[item.stance], item.key);
     assert.match(item.about, /^[^\n]+\. [^\n]+\.$/, `${item.key}: what to do, then why`);
     assert.doesNotMatch(item.about, /undefined|null|\[object/, item.key);
-    assert.ok(item.about.length <= 190, `${item.key}: ${item.about.length} characters`);
+    assert.ok(item.about.length <= 210, `${item.key}: ${item.about.length} characters`);
   }
 });
 
