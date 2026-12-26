@@ -27,7 +27,16 @@ Seeding reads accounts and contacts from the assessment CRM and copies them into
 | `npm run check` | Run the same reconciliation from the command line |
 | `npm run sim:reset` | Restore the simulated CRM from its seed and archive the current review history. Stop the dashboard first |
 
-The [daily schedule](schedule/README.md) documents how to run the check automatically. The Windows task starts disabled and the example cron entry is commented out.
+## Schedule and monitor daily checks
+
+To try a single run without setting up a schedule, run `npm run check` after completing the setup above. This is the same read-only reconciliation as **Run Check**. It compares Bellhaven’s website with the configured CRM and saves the findings locally. CRM changes require a reviewer’s explicit approval in the dashboard.
+
+For automatic runs, follow the [daily schedule setup](schedule/README.md). On Windows, the registration script creates the **Facility ownership daily check** task disabled. Once enabled in Task Scheduler, it runs at 6:30 a.m. local time by default. The setup guide also includes an optional macOS and Linux cron example.
+
+- Open the saved review and look beside **Run Check** for the latest result. **Last check OK** shows when the check finished. **Check failed** shows the error, and the queue continues to show the last successful snapshot when one exists.
+- On Windows, check the task’s **Last Run Time** and **Last Run Result** in Task Scheduler. Read `data/logs/daily-check.log` for timestamped check output, including configuration errors that can occur before the dashboard records a run. The check command exits with `0` on success and `1` on failure.
+
+Decisions stay closed across reruns unless their evidence or proposed change materially changes.
 
 ## My matching approach
 
