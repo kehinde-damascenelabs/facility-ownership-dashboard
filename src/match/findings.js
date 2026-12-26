@@ -724,7 +724,7 @@ export function evaluate({ operator, listings, accounts, contacts, siteContext =
             ? { tone: 'info', text: `Already filed under ${parentLabel(a)}, and it is the only record under that parent at this address. The parent alone does not link it, because the parent is what is under review.` }
             : { tone: 'info', text: `Filed under ${parentLabel(a)}. The parent is not used as evidence because it is what is under review.` },
           ...(mention ? [{ tone: 'info', text: `Website context (${mention.page}): "${mention.sentence}" This is about the operator, not about this record.` }] : []),
-          ...(anchor ? [{ tone: 'info', text: `The listing is already linked to ${anchor.a.name}. If this is the same facility, it is a duplicate of that record.` }] : []),
+          ...(anchor && !automatic ? [{ tone: 'info', text: `The listing is already linked to ${anchor.a.name}. If this is the same facility, it is a duplicate of that record.` }] : []),
         ],
         effect: r.contested
           ? `No CRM change either way. "Same facility" is not offered, because the record already stands for ${r.contested.name}. "Different facility" records that it is not ${listing.name}; a new account is then proposed for this community. Leave it unresolved if the two listings may be one facility.`

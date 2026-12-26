@@ -813,6 +813,7 @@ test('once a listing has its account, a similar name is shown only when it is a 
     change(d);
   }, identity);
   assert.ok(settled(withAccount()));
+  assert.ok(!tones(settled(withAccount())).some((t) => /duplicate of that record/.test(t)), 'a record that was ruled out is not suggested as a duplicate');
   assert.deepEqual(keys(withAccount(), 'bellhaven-at-union-square'), []);
   const noPhone = withAccount((d) => { d.accounts.find((a) => a.account_id === 'A-UNION').phone = ''; });
   assert.deepEqual([noPhone.ruledOut, keys(noPhone, 'bellhaven-at-union-square')], [[], []]);
