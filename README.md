@@ -58,6 +58,16 @@ The **CRM data quality** findings flag inactive accounts with an outstanding bal
 
 **Reset review** opens a separate rehearsal using the seeded simulator and an empty history. **Return to saved review** reopens the saved decisions and simulator records.
 
+These screenshots show what the dashboard looks like.
+
+![CRM Accounts tab showing facility accounts across all operators](docs/screenshots/01-crm-accounts-all-operators.png)
+
+![Source Listings tab showing Bellhaven communities and their CRM match status](docs/screenshots/02-source-listings-bellhaven.png)
+
+![Bellhaven Review Queue filtered to facilities that need a decision](docs/screenshots/03-review-queue-bellhaven-needs-decision.png)
+
+![Expanded Sycamore Ridge review comparing website and CRM values and showing the available choices](docs/screenshots/04-sycamore-ridge-pending-review.png)
+
 ## Check and write safeguards
 
 **Run Check** reads the website and CRM and saves findings locally. A failed or incomplete check preserves the last successful results. A decision stays closed across reruns until its evidence or proposed change materially changes.
